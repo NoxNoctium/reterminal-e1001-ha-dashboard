@@ -27,27 +27,29 @@ sensor:
             sensor_id: builtin_temperature
             temperature_offset: !lambda "return id(on_mains) ? id(offset_mains).state : id(offset_battery).state;"
 
+.offset_number: &offset_number
+  platform: template
+  icon: mdi:thermometer-plus
+  entity_category: config
+  unit_of_measurement: "°C"
+  mode: box
+  min_value: -10
+  max_value: 10
+  step: 0.1
+  restore_value: true
+  optimistic: true
+  set_action:                # runs when changed in Home Assistant, not at boot
+    - delay: 100ms           # the new value is stored right after this action has started
+    - component.update: builtin_sensor
+    - delay: 100ms
+    - script.execute: refresh
+
 number:
-  - &offset
-    platform: template
+  - <<: *offset_number
     id: offset_battery
     name: Temperature offset on battery
-    icon: mdi:thermometer-plus
-    entity_category: config
-    unit_of_measurement: "°C"
-    mode: box
-    min_value: -10
-    max_value: 10
-    step: 0.1
     initial_value: 0         # the device is still cold when it wakes up and measures
-    restore_value: true
-    optimistic: true
-    set_action:              # runs when changed in Home Assistant, not at boot
-      - delay: 100ms         # the new value is stored right after this action has started
-      - component.update: builtin_sensor
-      - delay: 100ms
-      - script.execute: refresh
-  - <<: *offset
+  - <<: *offset_number
     id: offset_mains
     name: Temperature offset on USB power
     initial_value: -3

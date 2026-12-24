@@ -13,6 +13,8 @@ substitutions:
   power_supply: auto         # auto, usb or battery. Hardware before v1.2 cannot detect USB power, see README.md
 
 esphome:
+  name: reterminal-e1001   # defaults, override them in your own configuration
+  friendly_name: reTerminal E1001
   min_version: 2026.12.0
   on_boot:
     - priority: -100
@@ -33,6 +35,9 @@ logger:
   hardware_uart: UART0
 
 api:
+
+ota:
+  - platform: esphome
 
 time:
   - platform: homeassistant

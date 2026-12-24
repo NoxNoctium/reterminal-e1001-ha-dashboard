@@ -57,8 +57,8 @@ One minute after the last button, the screen returns to the dashboard. On batter
 Flashing replaces the factory firmware. Use a USB data cable for the first installation.
 
 1. In ESPHome Device Builder, create a new device named `reterminal-e1001` for the ESP32-S3 and skip the installation.
-2. Edit it and insert the `substitutions` and `packages` blocks from [`example.yaml`](example.yaml) at the top. Keep the
-   generated `api`, `ota` and `wifi` blocks. Enter your weather entity and your rooms.
+2. Edit it and replace its content with [`example.yaml`](example.yaml). Enter your weather entity and your rooms. Copy the
+   generated `api` and `ota` blocks back in if you want encryption and an update password.
 3. Install it over USB. Later updates work over Wi-Fi.
 4. Add the discovered device in Home Assistant.
 5. Open the device's options in the ESPHome integration and enable **Allow the device to perform Home Assistant
