@@ -8,9 +8,11 @@ You only keep a small configuration with your own names and sensors. ESPHome loa
 For the larger reTerminal E1003 with touch screen, see
 [reterminal-e1003-ha-dashboard](https://github.com/NoxNoctium/reterminal-e1003-ha-dashboard).
 
-| Dashboard | Ten-day forecast | Room history |
-|---|---|---|
-| ![Dashboard with three rooms on battery](docs/dashboard.png) | ![Forecast for ten days](docs/forecast.png) | ![Temperature history of one room for 24 hours and 7 days](docs/history.png) |
+| Dashboard | Next 24 hours |
+|---|---|
+| ![Dashboard with weather warning and ventilation tip](docs/dashboard.png) | ![Temperature and precipitation by the hour](docs/hourly.png) |
+| **Ten-day forecast** | **Room history** |
+| ![Forecast for ten days](docs/forecast.png) | ![Temperature history of one room for 24 hours and 7 days](docs/history.png) |
 
 *German screen, rendered on a computer with sample data.*
 
@@ -22,7 +24,11 @@ For the larger reTerminal E1003 with touch screen, see
 - Current weather and a forecast for up to ten days from any Home Assistant `weather` entity with a daily forecast
 - Temperature and humidity of up to six rooms, one of them from the built-in sensor if you like
 - Warning symbol instead of the values when a thermometer is unavailable or was silent for more than 6 hours
+- Temperature and precipitation for the next 24 hours, hour by hour
 - Temperature history of each room for 24 hours and 7 days
+- Severe weather warnings of the German weather service (DWD)
+- Ventilation tip: which rooms benefit from outside air right now
+- Moon phase with the date of the next full or new moon
 - Notice when important devices are offline
 - Adapts to the power supply:
 
@@ -38,7 +44,7 @@ If Home Assistant cannot be reached, the last picture stays on the screen. Its h
 
 | Button | Effect |
 |---|---|
-| Left, right | go through the pages: dashboard, ten-day forecast, history of each room |
+| Left, right | go through the pages: dashboard, next 24 hours, ten-day forecast, history of each room |
 | Green | refresh and back to the dashboard |
 
 One minute after the last button, the screen returns to the dashboard. On battery, the device then goes to sleep.
@@ -76,6 +82,7 @@ Set these under `substitutions` in your own configuration. You only need the one
 |---|---|---|
 | `language` | `en` | `en` or `de` |
 | `weather_entity` | `weather.home` | the `weather` entity |
+| `warning_entity` | empty | sensor with the current warning level, see [Weather warnings](#weather-warnings) |
 | `stale_after_hours` | `"6"` | hours of silence before the warning symbol appears |
 | `refresh_mains` | `5min` | refresh interval on USB power |
 | `refresh_battery` | `30min` | refresh interval on battery |
@@ -115,6 +122,29 @@ label single entities.
 
 For Zigbee2MQTT devices, turn on `availability` in the Zigbee2MQTT settings. Home Assistant does not notice otherwise that
 they are gone.
+
+### Weather warnings
+
+For Germany, add the integration *Deutscher Wetterdienst (DWD) Weather Warnings* to Home Assistant and set `warning_entity` to
+its sensor for the current warning level. A black bar then shows the most severe warning, when it ends and how many more there
+are. It shows every current warning from level 1, for example frost.
+
+### Ventilation tip
+
+Mark the outdoor thermometer with `outdoor: true`:
+
+```yaml
+      - { path: room.yaml, vars: { name: Outside, entity: outside_thermometer, outdoor: true } }
+```
+
+| Tip | Shown for a room when |
+|---|---|
+| Airing helps | its humidity is at least 60 %, the outside dew point is at least 3 °C lower, and it is not warmer outside |
+| Airing cools | it is at least 25 °C inside, at least 2 °C cooler outside, and the outside dew point is not higher |
+
+The dew point tells how much water the air really holds, so the tip is also right when cold outside air has a high relative
+humidity. Turn it off with the switch *Ventilation tip* on the device page in Home Assistant; it takes effect with the next
+refresh. The tip gives way when both black bars are visible.
 
 ### Room history
 

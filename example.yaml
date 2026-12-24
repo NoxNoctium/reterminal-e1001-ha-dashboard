@@ -4,6 +4,7 @@
 substitutions:
   language: en                       # en or de
   weather_entity: weather.home       # any weather entity with a daily forecast
+  warning_entity: ""                 # Germany: sensor of "DWD Weather Warnings" with the current warning level
 
 packages:
   dashboard:
@@ -12,7 +13,8 @@ packages:
     files:
       - dashboard.yaml
       # One line per room, up to six. `entity` is the Zigbee2MQTT device name.
-      - { path: room.yaml, vars: { name: Outside, entity: outside_thermometer } }
+      # `outdoor: true` marks the thermometer outside, for the ventilation tip.
+      - { path: room.yaml, vars: { name: Outside, entity: outside_thermometer, outdoor: true } }
       - { path: room.yaml, vars: { name: Bedroom, entity: bedroom_thermometer } }
       # The room the reTerminal is in, measured by its built-in sensor:
       - { path: room_builtin.yaml, vars: { name: Living room, temperature: sensor.reterminal_e1001_temperature } }

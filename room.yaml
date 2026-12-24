@@ -5,7 +5,10 @@
 #
 # Other thermometers: set temperature, humidity and last_seen to the full entity IDs. `entity` is then only a unique name.
 
+# `outdoor: true` marks the outdoor thermometer. The ventilation tip compares the other rooms with it.
+
 defaults:
+  outdoor: false
   temperature: sensor.${entity}_temperature
   humidity: sensor.${entity}_humidity
   last_seen: sensor.${entity}_last_seen
@@ -24,3 +27,4 @@ esphome:
         - lambda: |-
             id(rooms).emplace_back("${name}", id(room_${entity}_temperature), id(room_${entity}_humidity),
                                    id(room_${entity}_seen), "${temperature}");
+            if (${outdoor | lower}) id(outdoor_room) = id(rooms).size() - 1;

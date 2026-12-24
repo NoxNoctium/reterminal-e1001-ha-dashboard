@@ -17,6 +17,8 @@ sensor:
     temperature:
       name: Temperature
       id: builtin_temperature
+      on_value:
+        - lambda: id(builtin_measured_at) = millis();
       filters:
         - offset: !lambda "return id(on_mains) ? id(offset_mains).state : id(offset_battery).state;"
     humidity:

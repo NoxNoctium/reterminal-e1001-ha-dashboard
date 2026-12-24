@@ -6,6 +6,7 @@
 substitutions:
   language: en               # on-screen language: en or de
   weather_entity: weather.home
+  warning_entity: ""         # sensor with the current warning level of "DWD Weather Warnings", empty: no warnings
   stale_after_hours: "6"     # show the warning symbol when a thermometer was silent for longer
   refresh_mains: 5min        # refresh interval on USB power
   refresh_battery: 30min     # deep sleep between two refreshes on battery
@@ -49,6 +50,11 @@ globals:
   # name, temperature, humidity, last contact (nullptr: built-in sensor), entity ID of the temperature
   - id: rooms
     type: std::vector<std::tuple<const char *, sensor::Sensor *, sensor::Sensor *, text_sensor::TextSensor *, const char *>>
+  - id: builtin_measured_at  # millis() of the built-in sensor's last measurement
+    type: uint32_t
+  - id: outdoor_room         # index in rooms, -1: none
+    type: int
+    initial_value: "-1"
   - id: on_mains
     type: bool
   - id: battery_empty        # stored, so that the picture is not drawn again after every wake-up
@@ -61,8 +67,14 @@ globals:
   # One line per day: condition|high|low|precipitation in mm|weekday (0 = Monday)|day of the month
   - id: forecast
     type: std::string
+  # One line per hour: condition|temperature|precipitation in mm|hour
+  - id: hourly
+    type: std::string
   # Number of offline devices|their names
   - id: offline_devices
+    type: std::string
+  # Number of warnings|name of the most severe one|end, as hour:minute|weekday of the end (0 = Monday), -1: today
+  - id: warning
     type: std::string
   # "minutes ago:temperature;" for each point
   - id: history_day
@@ -77,7 +89,7 @@ globals:
     type: int
   - id: history_request      # number of the latest request, to ignore late answers to earlier ones
     type: int
-  - id: page                 # 0: dashboard, 1: ten-day forecast, 2 and up: history of a room
+  - id: page                 # 0: dashboard, 1: next 24 hours, 2: ten-day forecast, 3 and up: history of a room
     type: int
   - id: last_input           # millis() of the last button, 0 after one minute without input
     type: uint32_t
@@ -158,6 +170,13 @@ output:
     pin: GPIO21
 
 switch:
+  - platform: template
+    id: ventilation_tip
+    name: Ventilation tip    # takes effect with the next refresh
+    icon: mdi:window-open-variant
+    entity_category: config
+    restore_mode: RESTORE_DEFAULT_ON
+    optimistic: true
   # The microSD card shares the display's SPI bus. Unless it is deselected, an inserted card garbles the picture:
   # https://github.com/esphome/esphome/issues/23367
   - platform: gpio
@@ -246,11 +265,11 @@ script:
     then:
       - lambda: |-
           id(last_input) = millis();
-          const int pages = 2 + id(rooms).size();
+          const int pages = 3 + id(rooms).size();
           id(page) = (id(page) % pages + pages) % pages;
       - if:
           condition:
-            lambda: return id(page) >= 2;
+            lambda: return id(page) >= 3;
           then:
             - lambda: |-
                 id(history_day).clear();
@@ -260,7 +279,7 @@ script:
             - homeassistant.action:
                 action: recorder.get_statistics
                 data:
-                  statistic_ids: !lambda return std::get<4>(id(rooms)[id(page) - 2]);
+                  statistic_ids: !lambda return std::get<4>(id(rooms)[id(page) - 3]);
                   period: 5minute
                   types: mean
                 data_template:
@@ -288,7 +307,7 @@ script:
             - homeassistant.action:
                 action: recorder.get_statistics
                 data:
-                  statistic_ids: !lambda return std::get<4>(id(rooms)[id(page) - 2]);
+                  statistic_ids: !lambda return std::get<4>(id(rooms)[id(page) - 3]);
                   period: hour
                   types: mean
                 data_template:
@@ -356,8 +375,10 @@ script:
                 then:
                   - lambda: |-
                       id(forecast).clear();
+                      id(hourly).clear();
                       id(offline_devices).clear();
-                      id(pending_answers) = 2;
+                      id(warning).clear();
+                      id(pending_answers) = 3;
                   - homeassistant.action:
                       action: weather.get_forecasts
                       data:
@@ -379,6 +400,28 @@ script:
                         - logger.log:
                             level: WARN
                             format: "weather.get_forecasts failed: %s"
+                            args: ["error.c_str()"]
+                        - lambda: id(pending_answers)--;
+                  - homeassistant.action:
+                      action: weather.get_forecasts
+                      data:
+                        entity_id: ${weather_entity}
+                        type: hourly
+                      capture_response: true
+                      response_template: |-
+                        {%- for f in response['${weather_entity}'].forecast[:24] if f.temperature is number -%}
+                        {{ f.condition }}|{{ f.temperature | round(1) }}|{{ f.precipitation | default(0, true) | round(1) }}|{{ as_local(as_datetime(f.datetime)).hour }}
+                        {% endfor -%}
+                      on_success:
+                        - lambda: |-
+                            auto lines = response["response"];
+                            if (lines.is<const char *>()) id(hourly) = lines.as<const char *>();
+                            id(hourly) += "\n";  // Home Assistant strips the last line break
+                            id(pending_answers)--;
+                      on_error:
+                        - logger.log:
+                            level: WARN
+                            format: "weather.get_forecasts (hourly) failed: %s"
                             args: ["error.c_str()"]
                         - lambda: id(pending_answers)--;
                   # Only the template matters here. It needs an action that returns something, and this one always works.
@@ -403,15 +446,32 @@ script:
                         {%- set ns.names = ns.names + [state_attr(entity, 'friendly_name') or entity] -%}
                         {%- endfor -%}
                         {{ ns.names | count }}|{{ ns.names | join(', ') }}
+                        {%- set entity = '${warning_entity}' -%}
+                        {%- set count = state_attr(entity, 'warning_count') | int(0) if entity else 0 -%}
+                        {%- set worst = namespace(level=0, name='', end=none) -%}
+                        {%- for i in range(1, count + 1) -%}
+                        {%- set level = state_attr(entity, 'warning_' ~ i ~ '_level') | int(0) -%}
+                        {%- if level > worst.level -%}
+                        {%- set worst.level = level -%}
+                        {%- set worst.name = state_attr(entity, 'warning_' ~ i ~ '_name') -%}
+                        {%- set worst.end = as_local(as_datetime(state_attr(entity, 'warning_' ~ i ~ '_end'))) -%}
+                        {%- endif -%}
+                        {%- endfor -%}
+                        {%- if worst.level > 0 %}
+                        {{ count }}|{{ worst.name | title | replace(' Mit ', ' mit ') | replace(' Und ', ' und ') }}|{{ worst.end.strftime('%H:%M') }}|{{ -1 if worst.end.date() == now().date() else worst.end.weekday() }}
+                        {%- endif -%}
                       on_success:
                         - lambda: |-
-                            auto devices = response["response"];
-                            if (devices.is<const char *>()) id(offline_devices) = devices.as<const char *>();
+                            auto answer = response["response"];
+                            const std::string lines = answer.is<const char *>() ? answer.as<const char *>() : "";
+                            const size_t second_line = lines.find('\n');
+                            id(offline_devices) = lines.substr(0, second_line);
+                            if (second_line != std::string::npos) id(warning) = lines.substr(second_line + 1);
                             id(pending_answers)--;
                       on_error:
                         - logger.log:
                             level: WARN
-                            format: "Checking for offline devices failed: %s"
+                            format: "Checking for offline devices and warnings failed: %s"
                             args: ["error.c_str()"]
                         - lambda: id(pending_answers)--;
                   - wait_until:
@@ -486,6 +546,19 @@ display:
       auto dotted_row = [&](int x1, int x2, int y) {
         for (int x = x1; x < x2; x += 4) it.draw_pixel_at(x, y, black);
       };
+      // Shortens s until it fits, without cutting a UTF-8 character
+      auto fit = [&](std::string s, font::Font *font, int max_width) {
+        int x1, y1, width, height;
+        auto measure = [&](const std::string &s) {
+          it.get_text_bounds(0, 0, s.c_str(), font, TextAlign::TOP_LEFT, &x1, &y1, &width, &height);
+          return width;
+        };
+        if (measure(s) <= max_width) return s;
+        while (!s.empty() && measure(s + "...") > max_width) {
+          do s.pop_back(); while (!s.empty() && (s.back() & 0xC0) == 0x80);
+        }
+        return s + "...";
+      };
       // "21.5", "21,5" in German, "--" without a value
       auto number = [&](float value, int decimals) -> std::string {
         if (std::isnan(value)) return "--";
@@ -503,7 +576,7 @@ display:
         text(center, 278, id(font_notice), TextAlign::CENTER, tr("Battery empty", "Akku leer"));
         text(center, 354, id(font_notice_small), TextAlign::CENTER, tr("Please charge", "Bitte aufladen"));
         text(center, 420, id(font_text), TextAlign::CENTER,
-             tr("Then press the green button", "Danach die grüne Taste drücken"));
+             tr("To update, connect USB and press the green button", "Zum Aktualisieren USB anschließen und grüne Taste drücken"));
         return;
       }
 
@@ -545,8 +618,8 @@ display:
       it.filled_rectangle(left, 44, right - left, 2, black);
 
       // ----- Temperature history of one room: 24 hours and 7 days side by side -----
-      if (id(page) >= 2 && id(page) - 2 < (int) id(rooms).size()) {
-        const auto &room = id(rooms)[id(page) - 2];
+      if (id(page) >= 3 && id(page) - 3 < (int) id(rooms).size()) {
+        const auto &room = id(rooms)[id(page) - 3];
         text(left, 72, id(font_title), TextAlign::CENTER_LEFT, std::get<0>(room));
         text(right, 72, id(font_title), TextAlign::CENTER_RIGHT,
              number(std::get<1>(room)->state, 1) + "°   " + number(std::get<2>(room)->state, 0) + " %");
@@ -647,8 +720,81 @@ display:
         return {"", alert, "No weather data", "Keine Wetterdaten"};
       };
 
+      auto missing_forecast = [&](int x, int y) {
+        if (id(actions_blocked)) {
+          text(x, y, id(font_text), TextAlign::CENTER, tr("Home Assistant does not answer", "Home Assistant antwortet nicht"));
+          text(x, y + 32, id(font_small), TextAlign::CENTER,
+               tr("Allow actions in the ESPHome device options", "In den ESPHome-Optionen Aktionen erlauben"));
+        } else {
+          text(x, y, id(font_text), TextAlign::CENTER, tr("No forecast received", "Keine Vorhersage erhalten"));
+        }
+      };
+
+      // ----- Next 24 hours: temperature above, precipitation below, on a common time axis -----
+      if (id(page) == 1) {
+        struct Hour { std::string key; float temperature, rain; int hour; };
+        std::vector<Hour> hours;
+        for (size_t pos = 0, end; (end = id(hourly).find('\n', pos)) != std::string::npos; pos = end + 1) {
+          char key[24];
+          float temperature, rain;
+          int hour;
+          if (sscanf(id(hourly).substr(pos, end - pos).c_str(), "%23[^|]|%f|%f|%d", key, &temperature, &rain, &hour) == 4)
+            hours.push_back({key, temperature, rain, hour});
+        }
+        const int count = hours.size();
+        if (count < 2) {
+          missing_forecast(center, 250);
+          return;
+        }
+        float lowest = hours[0].temperature, highest = lowest, total = 0;
+        int wettest = 0;
+        for (int i = 0; i < count; i++) {
+          lowest = std::min(lowest, hours[i].temperature);
+          highest = std::max(highest, hours[i].temperature);
+          total += hours[i].rain;
+          if (hours[i].rain > hours[wettest].rain) wettest = i;
+        }
+        const float middle = (lowest + highest) / 2, range = std::max(highest - lowest, 5.0f);
+        auto to_x = [&](int i) { return 48 + i * 704 / 23; };
+        auto to_y = [&](float value) { return 254 - (int) lroundf((value - middle) / range * 104); };
+
+        for (int i = 0; i < count; i++) {
+          if (hours[i].hour != 0 || i == 0) continue;  // midnight
+          const int x = to_x(i) - 15;
+          for (int y = 200; y < 440; y += 4) it.draw_pixel_at(x, y, black);
+          text(x + 6, 446, id(font_small), TextAlign::CENTER_LEFT, DAYS[german][(now.day_of_week + 6) % 7]);
+        }
+        for (int i = 0; i < count; i += 3) {
+          text(to_x(i), 66, id(font_bold), TextAlign::CENTER, str_sprintf("%02d:00", hours[i].hour));
+          text(to_x(i), 114, id(icon_medium), TextAlign::CENTER, condition(hours[i].key).icon);
+          text(to_x(i), 166, id(font_title), TextAlign::CENTER, str_sprintf("%d°", (int) lroundf(hours[i].temperature)));
+          it.filled_circle(to_x(i), to_y(hours[i].temperature), 4, black);
+        }
+        for (int i = 1; i < count; i++) {
+          for (int d = -1; d <= 1; d++)
+            it.line(to_x(i - 1), to_y(hours[i - 1].temperature) + d, to_x(i), to_y(hours[i].temperature) + d, black);
+        }
+
+        if (total < 0.1f) {
+          text(center, 392, id(font_text), TextAlign::CENTER,
+               tr("No precipitation in the next 24 hours", "Kein Niederschlag in den nächsten 24 Stunden"));
+          return;
+        }
+        text(left, 334, id(font_small), TextAlign::CENTER_LEFT,
+             tr("Precipitation, total ", "Niederschlag, gesamt ") + number(total, 1) + " mm");
+        const float scale = 60 / std::max(hours[wettest].rain, 1.0f);
+        for (int i = 0; i < count; i++) {
+          const int height = lroundf(hours[i].rain * scale);
+          it.filled_rectangle(to_x(i) - 11, 432 - height, 22, height, black);
+        }
+        it.filled_rectangle(to_x(0) - 15, 432, to_x(23) - to_x(0) + 30, 1, black);
+        text(std::max(to_x(wettest), 60), 420 - (int) lroundf(hours[wettest].rain * scale), id(font_small), TextAlign::CENTER,
+             number(hours[wettest].rain, 1));
+        return;
+      }
+
       // ----- Forecast: five days on the dashboard, ten days on their own page -----
-      const bool ten_days = id(page) == 1;
+      const bool ten_days = id(page) == 2;
       int days = 0;
       for (size_t pos = 0, end; (end = id(forecast).find('\n', pos)) != std::string::npos; pos = end + 1) {
         char key[24];
@@ -679,16 +825,7 @@ display:
           if (rain > 0) text(x, 390, id(font_small), TextAlign::CENTER, number(rain, 1) + " mm");
         }
       }
-      if (days == 0) {
-        const int x = ten_days ? center : left + 210, y = ten_days ? 250 : 310;
-        if (id(actions_blocked)) {
-          text(x, y, id(font_text), TextAlign::CENTER, tr("Home Assistant does not answer", "Home Assistant antwortet nicht"));
-          text(x, y + 32, id(font_small), TextAlign::CENTER,
-               tr("Allow actions in the ESPHome device options", "In den ESPHome-Optionen Aktionen erlauben"));
-        } else {
-          text(x, y, id(font_text), TextAlign::CENTER, tr("No forecast received", "Keine Vorhersage erhalten"));
-        }
-      }
+      if (days == 0) missing_forecast(ten_days ? center : left + 210, ten_days ? 250 : 310);
       if (ten_days) {
         if (days > 5) dotted_row(left, right, 262);
         return;
@@ -704,31 +841,123 @@ display:
                number(id(weather_wind).state, 0) + " km/h");
       dotted_row(left, 436, 236);
 
-      // ----- Offline devices -----
+      // ----- Moon: its current shape and the date of the next full or new moon -----
+      // Angle between moon and sun in degrees, 0: new, 180: full. Main terms from Meeus, Astronomical Algorithms, ch. 48.
+      auto moon_angle = [](double time) {
+        const double t = (time - 946728000.0) / 86400 / 36525, rad = M_PI / 180;  // centuries since the year 2000
+        const double d = 297.8501921 + 445267.1114034 * t, sun = (357.5291092 + 35999.0502909 * t) * rad;
+        const double moon = (134.9633964 + 477198.8675055 * t) * rad, d2 = fmod(2 * d, 360) * rad;
+        const double angle = d + 6.289 * sin(moon) - 2.1 * sin(sun) + 1.274 * sin(d2 - moon) + 0.658 * sin(d2) +
+                             0.214 * sin(2 * moon) + 0.11 * sin(d2 / 2);
+        return angle - 360 * floor(angle / 360);
+      };
+      const double angle = moon_angle(now.timestamp);
+      const int target = angle < 180 ? 180 : 360;
+      double next_phase = now.timestamp;
+      for (int i = 0; i < 6; i++) {
+        double missing = target - moon_angle(next_phase);
+        if (missing > 180 && i > 0) missing -= 360;
+        next_phase += missing / 12.1907 * 86400;
+      }
+      const int moon_x = 416, moon_y = 172, moon_radius = 17;
+      it.filled_circle(moon_x, moon_y, moon_radius + 2, black);
+      for (int y = -moon_radius; y <= moon_radius; y++) {  // lit from the right while waxing, as seen from the north
+        const float half = sqrtf(moon_radius * moon_radius - y * y), edge = half * cosf(angle * M_PI / 180);
+        const int from = lroundf(angle < 180 ? edge : -half), to = lroundf(angle < 180 ? half : -edge);
+        if (to > from) it.filled_rectangle(moon_x + from, moon_y + y, to - from + 1, 1, white);
+      }
+      const auto phase_date = ESPTime::from_epoch_local((time_t) next_phase);
+      const std::string phase_name = target == 180 ? tr("Full ", "Voll ") : tr("New ", "Neu ");
+      text(436, 212, id(font_small), TextAlign::CENTER_RIGHT,
+           phase_name + (german ? str_sprintf("%d.%d.", phase_date.day_of_month, phase_date.month)
+                                : str_sprintf("%d %.3s", phase_date.day_of_month, MONTHS[0][phase_date.month - 1])));
+
+      // ----- Black bars at the bottom: weather warning, offline devices -----
+      std::vector<std::string> bars;
+      {
+        int count = 0, hour, minute, weekday, start = 0;
+        const size_t separator = id(warning).find('|', id(warning).find('|') + 1);
+        if (sscanf(id(warning).c_str(), "%d|%n", &count, &start) == 1 && separator != std::string::npos &&
+            sscanf(id(warning).c_str() + separator, "|%d:%d|%d", &hour, &minute, &weekday) == 3) {
+          std::string line = id(warning).substr(start, separator - start) + tr(" until ", " bis ");
+          if (weekday >= 0) line += std::string(DAYS[german][weekday % 7], german ? 2 : 3) + " ";
+          line += str_sprintf(tr("%02d:%02d", "%02d:%02d Uhr"), hour, minute);
+          if (count > 1) line += str_sprintf(tr(" (+%d more)", " (+%d weitere)"), count - 1);
+          bars.push_back(line);
+        }
+      }
       int offline = 0;
       sscanf(id(offline_devices).c_str(), "%d|", &offline);
-      if (offline > 0) {
-        std::string line = str_sprintf(offline == 1 ? tr("1 device offline: ", "1 Gerät offline: ")
-                                                    : tr("%d devices offline: ", "%d Geräte offline: "), offline) +
-                           id(offline_devices).substr(id(offline_devices).find('|') + 1);
-        int x1, y1, width, height;
-        auto measure = [&](const std::string &s) {
-          it.get_text_bounds(0, 0, s.c_str(), id(font_small), TextAlign::TOP_LEFT, &x1, &y1, &width, &height);
-          return width;
+      if (offline > 0)
+        bars.push_back(str_sprintf(offline == 1 ? tr("1 device offline: ", "1 Gerät offline: ")
+                                                : tr("%d devices offline: ", "%d Geräte offline: "), offline) +
+                       id(offline_devices).substr(id(offline_devices).find('|') + 1));
+      for (size_t i = 0; i < bars.size(); i++) {
+        const int y = 438 - 36 * (bars.size() - 1 - i);
+        it.filled_rectangle(left, y, right - left, 32, black);
+        it.print(left + 20, y + 16, id(icon_small), white, TextAlign::CENTER, alert);
+        it.print(left + 42, y + 16, id(font_small), white, TextAlign::CENTER_LEFT,
+                 fit(bars[i], id(font_small), right - left - 52).c_str());
+      }
+
+      // Minutes since a thermometer's last message, -1 when unknown. Home Assistant sends UTC.
+      auto minutes_since = [&](text_sensor::TextSensor *last_seen) {
+        if (last_seen == nullptr) return (int) ((millis() - id(builtin_measured_at)) / 60000);  // built-in sensor
+        int year, month_of_year, day_of_month, hour, minute, second;
+        if (sscanf(last_seen->state.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d", &year, &month_of_year,
+                                           &day_of_month, &hour, &minute, &second) != 6)
+          return -1;
+        ESPTime seen{};
+        seen.year = year;
+        seen.month = month_of_year;
+        seen.day_of_month = day_of_month;
+        seen.hour = hour;
+        seen.minute = minute;
+        seen.second = second;
+        seen.recalc_timestamp_utc(false);
+        return std::max<int>(0, (now.timestamp - seen.timestamp) / 60);
+      };
+      auto has_failed = [&](sensor::Sensor *temperature, text_sensor::TextSensor *last_seen) {
+        return std::isnan(temperature->state) || minutes_since(last_seen) > ${stale_after_hours} * 60;
+      };
+
+      // ----- Ventilation tip: rooms where outside air removes moisture, otherwise rooms that it cools -----
+      if (id(ventilation_tip).state && id(outdoor_room) >= 0 && bars.size() < 2) {
+        auto dew_point = [](float temperature, float humidity) {  // Magnus formula
+          const float x = logf(humidity / 100) + 17.62f * temperature / (243.12f + temperature);
+          return 243.12f * x / (17.62f - x);
         };
-        if (measure(line) > right - left - 52) {
-          while (measure(line + "...") > right - left - 52) {
-            do line.pop_back(); while (!line.empty() && (line.back() & 0xC0) == 0x80);  // keep UTF-8 characters whole
-          }
-          line += "...";
+        const auto &outside = id(rooms)[id(outdoor_room)];
+        const float outside_temperature = std::get<1>(outside)->state;
+        const float outside_dew_point = dew_point(outside_temperature, std::get<2>(outside)->state);
+        std::string humid, warm;
+        for (size_t i = 0; i < id(rooms).size(); i++) {
+          const auto &room = id(rooms)[i];
+          if ((int) i == id(outdoor_room) || has_failed(std::get<1>(room), std::get<3>(room))) continue;
+          const float temperature = std::get<1>(room)->state, humidity = std::get<2>(room)->state;
+          const float drier = dew_point(temperature, humidity) - outside_dew_point;  // NaN if a value is missing
+          const float cooler = temperature - outside_temperature;
+          if (humidity >= 60 && drier >= 3 && cooler >= 0) humid += (humid.empty() ? "" : ", ") + std::string(std::get<0>(room));
+          if (temperature >= 25 && drier >= 0 && cooler >= 2) warm += (warm.empty() ? "" : ", ") + std::string(std::get<0>(room));
         }
-        it.filled_rectangle(left, 438, right - left, 32, black);
-        it.print(left + 20, 454, id(icon_small), white, TextAlign::CENTER, alert);
-        it.print(left + 42, 454, id(font_small), white, TextAlign::CENTER_LEFT, line.c_str());
+        const std::string names = humid.empty() ? warm : humid;
+        if (!names.empty() && !has_failed(std::get<1>(outside), std::get<3>(outside))) {
+          const char *window = "\U000F11DC";  // window-open-variant
+          if (bars.empty()) {
+            dotted_row(left, 436, 412);
+            text(left + 22, 444, id(icon_row), TextAlign::CENTER, window);
+            text(left + 56, 433, id(font_bold), TextAlign::CENTER_LEFT,
+                 humid.empty() ? tr("Airing cools", "Lüften kühlt") : tr("Airing helps", "Lüften lohnt sich"));
+            text(left + 56, 458, id(font_small), TextAlign::CENTER_LEFT, fit(names, id(font_small), 364));
+          } else {
+            text(left + 14, 420, id(icon_small), TextAlign::CENTER, window);
+            text(left + 36, 420, id(font_small), TextAlign::CENTER_LEFT, fit(tr("Air: ", "Lüften: ") + names, id(font_small), 384));
+          }
+        }
       }
 
       // ----- Rooms: three large rows, or up to six compact ones -----
-      const int x_rooms = 464, top = 50, bottom = offline > 0 ? 432 : 474;
+      const int x_rooms = 464, top = 50, bottom = bars.empty() ? 474 : 432 - 36 * ((int) bars.size() - 1);
       it.filled_rectangle(449, 56, 1, bottom - 62, black);
       const int count = std::min<int>(id(rooms).size(), 6);
       if (id(rooms).size() > 6) ESP_LOGW("dashboard", "Only the first 6 of %d rooms fit", (int) id(rooms).size());
@@ -739,26 +968,12 @@ display:
         const int y = top + i * row, middle = y + row / 2;
         if (i > 0) dotted_row(x_rooms, right, y);
 
-        // Minutes since the thermometer's last message, -1 when unknown. Home Assistant sends UTC.
-        int minutes = -1;
-        int year, month_of_year, day_of_month, hour, minute, second;
-        if (last_seen != nullptr && sscanf(last_seen->state.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d", &year, &month_of_year,
-                                           &day_of_month, &hour, &minute, &second) == 6) {
-          ESPTime seen{};
-          seen.year = year;
-          seen.month = month_of_year;
-          seen.day_of_month = day_of_month;
-          seen.hour = hour;
-          seen.minute = minute;
-          seen.second = second;
-          seen.recalc_timestamp_utc(false);
-          minutes = std::max<int>(0, (now.timestamp - seen.timestamp) / 60);
-        }
-        const bool failed = std::isnan(temperature->state) || minutes > ${stale_after_hours} * 60;
+        const int minutes = minutes_since(last_seen);
+        const bool failed = has_failed(temperature, last_seen);
 
         std::string age = large ? "" : tr("updated ", "zuletzt ");
-        if (last_seen == nullptr) age = tr("just now", "gerade eben");
-        else if (minutes < 0) age = tr("update unknown", "zuletzt unbekannt");
+        if (minutes < 0) age = tr("update unknown", "zuletzt unbekannt");
+        else if (minutes == 0) age += tr("<1 min ago", "vor <1 min");
         else if (minutes < 120) age += str_sprintf(tr("%d min ago", "vor %d min"), minutes);
         else if (minutes < 48 * 60) age += str_sprintf(tr("%d h ago", "vor %d h"), minutes / 60);
         else age += str_sprintf(tr("%d days ago", "vor %d Tagen"), minutes / 1440);
@@ -820,7 +1035,7 @@ font:                        # 1 bit per pixel, the panel has no grey
       - "\U000F0F2F"  # weather-cloudy-alert
   - { file: *icons, id: icon_day, size: 90, glyphs: *weather_icons }
   - { file: *icons, id: icon_medium, size: 66, glyphs: *weather_icons }
-  - { file: *icons, id: icon_row, size: 44, glyphs: ["\U000F0026"] }  # alert
+  - { file: *icons, id: icon_row, size: 44, glyphs: ["\U000F0026", "\U000F11DC"] }  # alert, window-open-variant
   - file: *icons
     id: icon_small
     size: 28
@@ -829,3 +1044,4 @@ font:                        # 1 bit per pixel, the panel has no grey
       - "\U000F0079"  # battery
       - "\U000F0083"  # battery-alert
       - "\U000F06A5"  # power-plug
+      - "\U000F11DC"  # window-open-variant
