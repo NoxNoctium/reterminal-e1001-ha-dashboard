@@ -718,7 +718,9 @@ display:
             text(right, y + 84, id(font_title), TextAlign::CENTER_RIGHT, number(humidity->state, 0) + " %");
           }
         } else {
-          text(x_rooms, middle - 12, id(font_bold), TextAlign::CENTER_LEFT, name);
+          int x1, y1, width, height;  // a long name gets the smaller font
+          it.get_text_bounds(0, 0, name, id(font_bold), TextAlign::TOP_LEFT, &x1, &y1, &width, &height);
+          text(x_rooms, middle - 12, width > 162 ? id(font_bold_small) : id(font_bold), TextAlign::CENTER_LEFT, name);
           text(x_rooms, middle + 14, id(font_small), TextAlign::CENTER_LEFT, age);
           if (failed) {
             text(right, middle, id(icon_row), TextAlign::CENTER_RIGHT, alert);
@@ -735,6 +737,7 @@ font:                        # 1 bit per pixel, the panel has no grey
   - { file: "gfonts://Inter@700", id: font_row, size: 32, glyphs: "0123456789.,-°" }
   - { file: "gfonts://Inter@700", id: font_title, size: 26, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@700", id: font_bold, size: 21, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@700", id: font_bold_small, size: 18, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@500", id: font_text, size: 23, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@500", id: font_small, size: 18, glyphsets: [GF_Latin_Core] }
   - file: &icons { type: web, url: "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/v7.4.47/fonts/materialdesignicons-webfont.ttf" }
