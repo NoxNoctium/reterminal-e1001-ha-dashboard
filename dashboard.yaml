@@ -1,0 +1,770 @@
+# Weather and room climate dashboard for the Seeed Studio reTerminal E1001 (landscape, 800 x 480, black and white).
+#
+# This file is shared by everyone who uses the project. Do not edit it for your home: copy example.yaml into
+# ESPHome Device Builder and override these substitutions there.
+
+substitutions:
+  language: en               # on-screen language: en or de
+  weather_entity: weather.home
+  stale_after_hours: "6"     # show the warning symbol when a thermometer was silent for longer
+  refresh_mains: 5min        # refresh interval on USB power
+  refresh_battery: 30min     # deep sleep between two refreshes on battery
+  offline_label: reterminal  # Home Assistant label of the devices to watch, see README.md
+  power_supply: auto         # auto, usb or battery. Hardware before v1.2 cannot detect USB power, see README.md
+
+esphome:
+  min_version: 2026.12.0
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: if (deep_sleep::get_wakeup_cause() == deep_sleep::WAKEUP_CAUSE_GPIO) id(last_input) = millis();
+        - script.execute: refresh
+
+esp32:
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+
+logger:
+  hardware_uart: UART0
+
+api:
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+globals:
+  # Filled by room.yaml and room_builtin.yaml:
+  # name, temperature, humidity, last contact (nullptr: built-in sensor), entity ID of the temperature
+  - id: rooms
+    type: std::vector<std::tuple<const char *, sensor::Sensor *, sensor::Sensor *, text_sensor::TextSensor *, const char *>>
+  - id: on_mains
+    type: bool
+  - id: ha_connected
+    type: bool
+  - id: updated_at           # time of the last refresh with data from Home Assistant
+    type: time_t
+  # One line per day: condition|high|low|precipitation in mm|weekday (0 = Monday)|day of the month
+  - id: forecast
+    type: std::string
+  # Number of offline devices|their names
+  - id: offline_devices
+    type: std::string
+  # "minutes ago:temperature;" for each point
+  - id: history_day
+    type: std::string
+  - id: history_week
+    type: std::string
+  - id: pending_answers      # from Home Assistant, during a refresh
+    type: int
+  - id: pending_history
+    type: int
+  - id: history_request      # number of the latest request, to ignore late answers to earlier ones
+    type: int
+  - id: page                 # 0: dashboard, 1: ten-day forecast, 2 and up: history of a room
+    type: int
+  - id: last_input           # millis() of the last button, 0 after one minute without input
+    type: uint32_t
+
+# ---------- Data from Home Assistant ----------
+
+text_sensor:
+  - { platform: homeassistant, id: weather_condition, entity_id: "${weather_entity}" }
+
+sensor:
+  - { platform: homeassistant, id: weather_temperature, entity_id: "${weather_entity}", attribute: temperature }
+  - { platform: homeassistant, id: weather_humidity, entity_id: "${weather_entity}", attribute: humidity }
+  - { platform: homeassistant, id: weather_wind, entity_id: "${weather_entity}", attribute: wind_speed }
+
+  - platform: adc
+    id: battery_voltage
+    pin: GPIO1
+    attenuation: 12db
+    samples: 64
+    update_interval: never
+    filters:
+      - multiply: 2.0        # on-board voltage divider
+  - platform: copy
+    source_id: battery_voltage
+    id: battery_level
+    name: Battery
+    unit_of_measurement: "%"
+    device_class: battery
+    accuracy_decimals: 0
+    filters:
+      - calibrate_linear:
+          - 3.27 -> 0.0
+          - 3.41 -> 10.0
+          - 3.49 -> 20.0
+          - 3.58 -> 30.0
+          - 3.68 -> 40.0
+          - 3.75 -> 50.0
+          - 3.80 -> 60.0
+          - 3.85 -> 70.0
+          - 3.91 -> 80.0
+          - 3.96 -> 90.0
+          - 4.15 -> 100.0
+      - clamp: { min_value: 0, max_value: 100 }
+
+# ---------- Power supply and buttons ----------
+
+binary_sensor:
+  - platform: template
+    id: mains_power
+    name: Mains power
+    device_class: plug
+  - platform: gpio
+    id: button_green
+    pin: { number: GPIO3, mode: INPUT_PULLUP, inverted: true, allow_other_uses: true }
+    on_press:
+      - lambda: |-
+          id(last_input) = millis();
+          id(page) = 0;
+      - script.execute: refresh
+  - platform: gpio
+    id: button_left
+    pin: { number: GPIO5, mode: INPUT_PULLUP, inverted: true, allow_other_uses: true }
+    on_press:
+      - lambda: id(page)--;
+      - script.execute: show_page
+  - platform: gpio
+    id: button_right
+    pin: { number: GPIO4, mode: INPUT_PULLUP, inverted: true, allow_other_uses: true }
+    on_press:
+      - lambda: id(page)++;
+      - script.execute: show_page
+
+output:
+  - platform: gpio
+    id: battery_divider
+    pin: GPIO21
+
+switch:
+  # The microSD card shares the display's SPI bus. Unless it is deselected, an inserted card garbles the picture:
+  # https://github.com/esphome/esphome/issues/23367
+  - platform: gpio
+    id: sd_card_deselect
+    pin: GPIO14
+    restore_mode: ALWAYS_ON
+    internal: true
+
+i2c:
+  - id: i2c_sensors
+    sda: GPIO19
+    scl: GPIO20
+  - id: i2c_charger
+    sda: GPIO39
+    scl: GPIO40
+
+i2c_device:
+  id: charger                # SY6974B, only on hardware v1.2 and newer
+  i2c_id: i2c_charger
+  address: 0x6B
+
+# ---------- Refresh cycle ----------
+# Mains:   stay awake, refresh every ${refresh_mains}.
+# Battery: refresh once, stay awake for one minute after the last button, then deep sleep for ${refresh_battery}.
+
+interval:
+  - interval: ${refresh_mains}
+    startup_delay: ${refresh_mains}
+    then:
+      - script.execute: refresh
+  - interval: 10s
+    then:
+      - lambda: |-
+          // Back to the dashboard one minute after the last button
+          if (id(last_input) != 0 && millis() - id(last_input) > 60000) {
+            id(last_input) = 0;
+            if (id(page) != 0) {
+              id(page) = 0;
+              id(draw).execute();
+            }
+          }
+          // USB plugged in or unplugged
+          const bool before = id(on_mains);
+          id(read_power).execute();
+          if (id(on_mains) != before) id(refresh).execute();
+
+deep_sleep:
+  id: deep_sleep_control
+  sleep_duration: ${refresh_battery}
+  esp32_ext1_wakeup:
+    mode: ANY_LOW
+    pins:
+      - pin: { number: GPIO3, allow_other_uses: true }
+      - pin: { number: GPIO5, allow_other_uses: true }
+        on_wake:
+          - lambda: id(page) = -1;
+      - pin: { number: GPIO4, allow_other_uses: true }
+        on_wake:
+          - lambda: id(page) = 1;
+
+script:
+  - id: read_power
+    then:
+      - lambda: |-
+          const std::string supply = "${power_supply}";
+          uint8_t status;  // charger register 0x08, bit 2: valid USB input
+          if (supply != "auto") {
+            id(on_mains) = supply == "usb";
+          } else if (id(charger).read_byte(0x08, &status)) {
+            id(on_mains) = status & 0x04;
+          } else {
+            ESP_LOGW("power", "No charger found, assuming battery. See power_supply in README.md");
+            id(on_mains) = false;
+          }
+          id(mains_power).publish_state(id(on_mains));
+
+  - id: draw
+    mode: restart
+    then:
+      - wait_until:          # the display ignores updates while it is busy
+          lambda: return !id(epaper_display).is_updating();
+      - component.update: epaper_display
+
+  - id: show_page
+    mode: restart
+    then:
+      - lambda: |-
+          id(last_input) = millis();
+          const int pages = 2 + id(rooms).size();
+          id(page) = (id(page) % pages + pages) % pages;
+      - if:
+          condition:
+            lambda: return id(page) >= 2;
+          then:
+            - lambda: |-
+                id(history_day).clear();
+                id(history_week).clear();
+                id(pending_history) = 2;
+                id(history_request)++;
+            - homeassistant.action:
+                action: recorder.get_statistics
+                data:
+                  statistic_ids: !lambda return std::get<4>(id(rooms)[id(page) - 2]);
+                  period: 5minute
+                  types: mean
+                data_template:
+                  start_time: "{{ (now() - timedelta(days=1)).isoformat() }}"
+                capture_response: true
+                response_template: &history_template !lambda |-
+                  return to_string(id(history_request)) + R"(#
+                    {%- for point in ((response.statistics.values() | list) + [[]]) | first if point.mean is number -%}
+                    {{ ((now() - as_datetime(point.start)).total_seconds() / 60) | int }}:{{ point.mean | round(2) }};
+                    {%- endfor -%})";
+                on_success:
+                  - lambda: |-
+                      auto answer = response["response"];
+                      const std::string points = answer.is<const char *>() ? answer.as<const char *>() : "";
+                      const size_t start = points.find('#');
+                      if (atoi(points.c_str()) != id(history_request)) return;
+                      if (start != std::string::npos) id(history_day) = points.substr(start + 1);
+                      id(pending_history)--;
+                on_error:
+                  - logger.log:
+                      level: WARN
+                      format: "recorder.get_statistics failed: %s"
+                      args: ["error.c_str()"]
+                  - lambda: id(pending_history)--;
+            - homeassistant.action:
+                action: recorder.get_statistics
+                data:
+                  statistic_ids: !lambda return std::get<4>(id(rooms)[id(page) - 2]);
+                  period: hour
+                  types: mean
+                data_template:
+                  start_time: "{{ (now() - timedelta(days=7)).isoformat() }}"
+                capture_response: true
+                response_template: *history_template
+                on_success:
+                  - lambda: |-
+                      auto answer = response["response"];
+                      const std::string points = answer.is<const char *>() ? answer.as<const char *>() : "";
+                      const size_t start = points.find('#');
+                      if (atoi(points.c_str()) != id(history_request)) return;
+                      if (start != std::string::npos) id(history_week) = points.substr(start + 1);
+                      id(pending_history)--;
+                on_error:
+                  - logger.log:
+                      level: WARN
+                      format: "recorder.get_statistics failed: %s"
+                      args: ["error.c_str()"]
+                  - lambda: id(pending_history)--;
+            - wait_until:
+                condition:
+                  lambda: return id(pending_history) <= 0;
+                timeout: 10s
+      - script.execute: draw
+      - lambda: id(last_input) = millis();
+
+  - id: refresh
+    mode: single
+    then:
+      - script.execute: read_power
+      - output.turn_on: battery_divider
+      - delay: 50ms
+      - component.update: battery_voltage
+      - output.turn_off: battery_divider
+      # Once Home Assistant sends the weather state, it also accepts actions from this device.
+      - wait_until:
+          condition:
+            lambda: return api::global_api_server->is_connected(true) && id(weather_condition).has_state() && id(ha_time).now().is_valid();
+          timeout: 60s
+      - lambda: id(ha_connected) = api::global_api_server->is_connected(true);
+      - if:
+          condition:
+            lambda: return id(ha_connected);
+          then:
+            - lambda: |-
+                id(forecast).clear();
+                id(offline_devices).clear();
+                id(pending_answers) = 2;
+            - homeassistant.action:
+                action: weather.get_forecasts
+                data:
+                  entity_id: ${weather_entity}
+                  type: daily
+                capture_response: true
+                response_template: |-
+                  {%- for f in response['${weather_entity}'].forecast[:10] -%}
+                  {%- set day = as_local(as_datetime(f.datetime)) -%}
+                  {{ f.condition }}|{{ f.temperature | round(0) | int }}|{{ (f.templow if f.templow is number else f.temperature) | round(0) | int }}|{{ f.precipitation | default(0, true) | round(1) }}|{{ day.weekday() }}|{{ day.day }}
+                  {% endfor -%}
+                on_success:
+                  - lambda: |-
+                      auto lines = response["response"];
+                      if (lines.is<const char *>()) id(forecast) = lines.as<const char *>();
+                      id(forecast) += "\n";  // Home Assistant strips the last line break
+                      id(pending_answers)--;
+                on_error:
+                  - logger.log:
+                      level: WARN
+                      format: "weather.get_forecasts failed: %s"
+                      args: ["error.c_str()"]
+                  - lambda: id(pending_answers)--;
+            # Only the template matters here. It needs an action that returns something, and this one always works.
+            - homeassistant.action:
+                action: recorder.get_statistics
+                data:
+                  statistic_ids: sensor.none
+                  period: hour
+                  types: mean
+                data_template:
+                  start_time: "{{ now().isoformat() }}"
+                capture_response: true
+                response_template: |-
+                  {%- set ns = namespace(names=[]) -%}
+                  {%- for device in label_devices('${offline_label}') -%}
+                  {%- set values = device_entities(device) | map('states') | list -%}
+                  {%- if values and values | reject('eq', 'unavailable') | list | count == 0 -%}
+                  {%- set ns.names = ns.names + [device_name(device) or device] -%}
+                  {%- endif -%}
+                  {%- endfor -%}
+                  {%- for entity in label_entities('${offline_label}') if is_state(entity, 'unavailable') -%}
+                  {%- set ns.names = ns.names + [state_attr(entity, 'friendly_name') or entity] -%}
+                  {%- endfor -%}
+                  {{ ns.names | count }}|{{ ns.names | join(', ') }}
+                on_success:
+                  - lambda: |-
+                      auto devices = response["response"];
+                      if (devices.is<const char *>()) id(offline_devices) = devices.as<const char *>();
+                      id(pending_answers)--;
+                on_error:
+                  - logger.log:
+                      level: WARN
+                      format: "Checking for offline devices failed: %s"
+                      args: ["error.c_str()"]
+                  - lambda: id(pending_answers)--;
+            - wait_until:
+                condition:
+                  lambda: return id(pending_answers) <= 0;
+                timeout: 10s
+            - lambda: id(updated_at) = id(ha_time).now().timestamp;
+            - if:
+                condition:
+                  lambda: return id(page) == 0;
+                then:
+                  - script.execute: draw
+                else:        # woken up by the left or right button
+                  - script.execute: show_page
+          else:
+            # Keep the last picture, its header tells how old it is. Only a fresh start has no picture to keep.
+            - lambda: id(page) = 0;
+            - if:
+                condition:
+                  lambda: return deep_sleep::get_wakeup_cause() == deep_sleep::WAKEUP_CAUSE_NONE;
+                then:
+                  - script.execute: draw
+      - lambda: if (id(last_input) != 0) id(last_input) = millis();  // the minute starts when the picture is there
+      - script.execute: sleep_when_idle
+
+  - id: sleep_when_idle
+    mode: single
+    then:
+      - while:
+          condition:
+            lambda: return !id(on_mains);
+          then:
+            - wait_until:
+                lambda: return id(last_input) == 0 && !id(refresh).is_running();
+            - delay: 1s
+            - wait_until:
+                lambda: return !id(draw).is_running() && !id(epaper_display).is_updating();
+            - script.execute: read_power
+            - if:
+                condition:
+                  lambda: return !id(on_mains) && id(last_input) == 0;
+                then:
+                  - deep_sleep.enter: deep_sleep_control
+
+# ---------- Screen ----------
+
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+display:
+  - platform: epaper_spi
+    id: epaper_display
+    model: seeed-reterminal-e1001
+    update_interval: never
+    full_update_every: 10    # partial refreshes in between, they do not flash
+    lambda: |-
+      const bool german = strcmp("${language}", "de") == 0;
+      auto tr = [&](const char *en, const char *de) { return german ? de : en; };
+
+      const Color black = Color::BLACK, white = Color::WHITE;
+      const int left = 16, right = it.get_width() - 16, center = it.get_width() / 2;
+      const char *const alert = "\U000F0026";
+      it.fill(white);
+
+      auto text = [&](int x, int y, font::Font *font, TextAlign align, const std::string &s) {
+        it.print(x, y, font, black, align, s.c_str());
+      };
+      auto dotted_row = [&](int x1, int x2, int y) {
+        for (int x = x1; x < x2; x += 4) it.draw_pixel_at(x, y, black);
+      };
+      // "21.5", "21,5" in German, "--" without a value
+      auto number = [&](float value, int decimals) -> std::string {
+        if (std::isnan(value)) return "--";
+        std::string s = str_sprintf("%.*f", decimals, value);
+        if (german) std::replace(s.begin(), s.end(), '.', ',');
+        return s;
+      };
+
+      const auto now = id(ha_time).now();
+      if (!id(ha_connected) || !now.is_valid()) {
+        text(center, 130, id(icon_huge), TextAlign::TOP_CENTER, alert);
+        text(center, 290, id(font_title), TextAlign::TOP_CENTER,
+             tr("No connection to Home Assistant", "Keine Verbindung zu Home Assistant"));
+        return;
+      }
+
+      // ----- Header: date, last update, power supply -----
+      static const char *const DAYS[2][7] = {
+          {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"},
+          {"Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"}};
+      static const char *const MONTHS[2][12] = {
+          {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December"},
+          {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November",
+           "Dezember"}};
+      const char *weekday_today = DAYS[german][(now.day_of_week + 5) % 7];  // day_of_week: 1 = Sunday
+      const char *month = MONTHS[german][now.month - 1];
+      text(left, 22, id(font_title), TextAlign::CENTER_LEFT,
+           german ? str_sprintf("%s, %d. %s", weekday_today, now.day_of_month, month)
+                  : str_sprintf("%s, %d %s", weekday_today, now.day_of_month, month));
+
+      const auto updated = ESPTime::from_epoch_local(id(updated_at));
+      const std::string update_time = str_sprintf(tr("Updated %02d:%02d", "Stand %02d:%02d Uhr"), updated.hour, updated.minute);
+      if (id(on_mains)) {
+        text(right, 22, id(icon_small), TextAlign::CENTER_RIGHT, "\U000F06A5");  // power-plug
+        text(right - 36, 22, id(font_small), TextAlign::CENTER_RIGHT, update_time);
+      } else {
+        const float battery = id(battery_level).state;
+        text(right, 22, id(font_small), TextAlign::CENTER_RIGHT, number(battery, 0) + " %");
+        text(right - 52, 22, id(icon_small), TextAlign::CENTER_RIGHT, battery < 15 ? "\U000F0083" : "\U000F0079");
+        text(right - 86, 22, id(font_small), TextAlign::CENTER_RIGHT,
+             update_time + tr(", every ${refresh_battery}", ", alle ${refresh_battery}"));
+      }
+      it.filled_rectangle(left, 44, right - left, 2, black);
+
+      // ----- Temperature history of one room: 24 hours and 7 days side by side -----
+      if (id(page) >= 2 && id(page) - 2 < (int) id(rooms).size()) {
+        const auto &room = id(rooms)[id(page) - 2];
+        text(left, 72, id(font_title), TextAlign::CENTER_LEFT, std::get<0>(room));
+        text(right, 72, id(font_title), TextAlign::CENTER_RIGHT,
+             number(std::get<1>(room)->state, 1) + "°   " + number(std::get<2>(room)->state, 0) + " %");
+
+        auto chart = [&](int x_left, int x_right, const std::string &data, int days) {
+          const int range = days * 1440;
+          text(x_left, 108, id(font_bold), TextAlign::CENTER_LEFT, days == 1 ? tr("24 hours", "24 Stunden") : tr("7 days", "7 Tage"));
+
+          std::vector<std::pair<int, float>> points;  // minutes ago, temperature
+          for (const char *p = data.c_str(); *p != 0;) {
+            int minutes, length = 0;
+            float value;
+            if (sscanf(p, "%d:%f;%n", &minutes, &value, &length) != 2 || length == 0) break;
+            if (minutes <= range) points.emplace_back(minutes, value);
+            p += length;
+          }
+          if (points.size() < 2) {
+            text((x_left + x_right) / 2, 280, id(font_text), TextAlign::CENTER, tr("No history available", "Kein Verlauf vorhanden"));
+            return;
+          }
+
+          auto lowest = points[0], highest = points[0];
+          for (const auto &point : points) {
+            if (point.second < lowest.second) lowest = point;
+            if (point.second > highest.second) highest = point;
+          }
+          auto when = [&](int minutes) {
+            const auto time = ESPTime::from_epoch_local(now.timestamp - minutes * 60);
+            const std::string clock = str_sprintf("%02d:%02d", time.hour, time.minute);
+            return days == 1 ? clock : std::string(DAYS[german][(time.day_of_week + 5) % 7], german ? 2 : 3) + " " + clock;
+          };
+          text(x_left, 136, id(font_small), TextAlign::CENTER_LEFT, "min " + number(lowest.second, 1) + "°  " + when(lowest.first));
+          text(x_right, 136, id(font_small), TextAlign::CENTER_RIGHT, "max " + number(highest.second, 1) + "°  " + when(highest.first));
+
+          // Vertical axis: the smallest step that needs at most seven lines
+          float step = 0.5f;
+          for (float candidate : {0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 20.0f}) {
+            step = candidate;
+            if (ceilf(highest.second / step) - floorf(lowest.second / step) <= 6) break;
+          }
+          const float bottom_value = floorf(lowest.second / step) * step;
+          const float top_value = std::max(ceilf(highest.second / step) * step, bottom_value + 2 * step);
+          const int x0 = x_left + 50, y0 = 436, height = 266;
+          auto to_x = [&](int minutes) { return x_right - (int) ((long) minutes * (x_right - x0) / range); };
+          auto to_y = [&](float value) { return y0 - (int) lroundf((value - bottom_value) / (top_value - bottom_value) * height); };
+          for (float value = bottom_value; value < top_value + step / 2; value += step) {
+            dotted_row(x0, x_right, to_y(value));
+            text(x0 - 8, to_y(value), id(font_small), TextAlign::CENTER_RIGHT, number(value, step < 1 ? 1 : 0) + "°");
+          }
+          // Horizontal axis: every six hours, or every midnight with the day's name in between
+          const int today = now.hour * 60 + now.minute, spacing = days == 1 ? 360 : 1440;
+          for (int minutes = today % spacing; minutes <= range + spacing; minutes += spacing) {
+            if (minutes <= range) it.filled_rectangle(to_x(minutes), y0, 1, 6, black);
+            const auto time = ESPTime::from_epoch_local(now.timestamp - minutes * 60);
+            if (days == 1 && minutes <= range) {
+              text(std::min(to_x(minutes), x_right - 24), y0 + 20, id(font_small), TextAlign::CENTER, str_sprintf("%02d:00", time.hour));
+            } else if (days == 7 && minutes >= 720 && minutes - 720 <= range) {
+              text(std::min(to_x(minutes - 720), x_right - 12), y0 + 20, id(font_small), TextAlign::CENTER,
+                   std::string(DAYS[german][(time.day_of_week + 5) % 7], german ? 2 : 3));
+            }
+          }
+          // The curve, interrupted where the sensor was unavailable
+          for (size_t i = 1; i < points.size(); i++) {
+            if (points[i - 1].first - points[i].first > (days == 1 ? 30 : 180)) continue;
+            const int xa = to_x(points[i - 1].first), ya = to_y(points[i - 1].second);
+            const int xb = to_x(points[i].first), yb = to_y(points[i].second);
+            const bool steep = abs(yb - ya) > abs(xb - xa);
+            for (int d = -1; d <= 1; d++) it.line(xa + (steep ? d : 0), ya + (steep ? 0 : d), xb + (steep ? d : 0), yb + (steep ? 0 : d), black);
+          }
+          it.filled_circle(to_x(points.back().first), to_y(points.back().second), 5, black);
+        };
+        chart(left, 388, id(history_day), 1);
+        chart(412, right, id(history_week), 7);
+        return;
+      }
+
+      struct Condition { const char *key, *icon, *en, *de; };
+      static const Condition CONDITIONS[] = {
+          {"clear-night", "\U000F0594", "Clear", "Klar"},
+          {"cloudy", "\U000F0590", "Cloudy", "Bewölkt"},
+          {"exceptional", "\U000F0F2F", "Severe weather", "Unwetter"},
+          {"fog", "\U000F0591", "Fog", "Nebel"},
+          {"hail", "\U000F0592", "Hail", "Hagel"},
+          {"lightning", "\U000F0593", "Thunderstorm", "Gewitter"},
+          {"lightning-rainy", "\U000F067E", "Thunderstorm, rain", "Gewitter, Regen"},
+          {"partlycloudy", "\U000F0595", "Partly cloudy", "Teils bewölkt"},
+          {"pouring", "\U000F0596", "Heavy rain", "Starkregen"},
+          {"rainy", "\U000F0597", "Rain", "Regen"},
+          {"snowy", "\U000F0598", "Snow", "Schnee"},
+          {"snowy-rainy", "\U000F067F", "Sleet", "Schneeregen"},
+          {"sunny", "\U000F0599", "Sunny", "Sonnig"},
+          {"windy", "\U000F059D", "Windy", "Windig"},
+          {"windy-variant", "\U000F059E", "Windy, cloudy", "Windig, bewölkt"},
+      };
+      auto condition = [&](const std::string &key) -> Condition {
+        for (const auto &c : CONDITIONS)
+          if (key == c.key) return c;
+        return {"", alert, "No weather data", "Keine Wetterdaten"};
+      };
+
+      // ----- Forecast: five days on the dashboard, ten days on their own page -----
+      const bool ten_days = id(page) == 1;
+      int days = 0;
+      for (size_t pos = 0, end; (end = id(forecast).find('\n', pos)) != std::string::npos; pos = end + 1) {
+        char key[24];
+        int high, low, weekday, date;
+        float rain;
+        if (sscanf(id(forecast).substr(pos, end - pos).c_str(), "%23[^|]|%d|%d|%f|%d|%d", key, &high, &low, &rain,
+                   &weekday, &date) != 6)
+          continue;
+        const int day = days++;
+        if (day >= (ten_days ? 10 : 5)) continue;
+        std::string name = std::string(DAYS[german][weekday % 7], german ? 2 : 3);
+        if (ten_days) name += str_sprintf(german ? " %d." : " %d", date);
+        if (day == 0) name = tr("Today", "Heute");
+        const std::string highest = str_sprintf("%d°", high), lowest = str_sprintf("%d°", low);
+        if (ten_days) {
+          const int column = (right - left) / 5, x = left + column * (day % 5) + column / 2, y = 54 + 212 * (day / 5);
+          text(x, y + 18, id(font_title), TextAlign::CENTER, name);
+          text(x, y + 82, id(icon_day), TextAlign::CENTER, condition(key).icon);
+          text(x - 5, y + 148, id(font_title), TextAlign::CENTER_RIGHT, highest);
+          text(x + 5, y + 148, id(font_text), TextAlign::CENTER_LEFT, lowest);
+          if (rain > 0) text(x, y + 176, id(font_small), TextAlign::CENTER, number(rain, 1) + " mm");
+        } else {
+          const int column = 84, x = left + column * day + column / 2;
+          text(x, 262, id(font_bold), TextAlign::CENTER, name);
+          text(x, 312, id(icon_medium), TextAlign::CENTER, condition(key).icon);
+          text(x - 2, 364, id(font_bold), TextAlign::CENTER_RIGHT, highest);
+          text(x + 3, 364, id(font_small), TextAlign::CENTER_LEFT, lowest);
+          if (rain > 0) text(x, 390, id(font_small), TextAlign::CENTER, number(rain, 1) + " mm");
+        }
+      }
+      if (days == 0)
+        text(ten_days ? center : left + 210, ten_days ? 260 : 320, id(font_text), TextAlign::CENTER,
+             tr("No forecast received", "Keine Vorhersage erhalten"));
+      if (ten_days) {
+        dotted_row(left, right, 262);
+        return;
+      }
+
+      // ----- Weather now -----
+      const Condition current = condition(id(weather_condition).state);
+      text(left + 70, 124, id(icon_huge), TextAlign::CENTER, current.icon);
+      text(left + 152, 100, id(font_huge), TextAlign::CENTER_LEFT, number(id(weather_temperature).state, 1) + "°");
+      text(left + 156, 172, id(font_title), TextAlign::CENTER_LEFT, tr(current.en, current.de));
+      text(left, 212, id(font_small), TextAlign::CENTER_LEFT,
+           tr("Humidity ", "Luftfeuchte ") + number(id(weather_humidity).state, 0) + " %     Wind " +
+               number(id(weather_wind).state, 0) + " km/h");
+      dotted_row(left, 436, 236);
+
+      // ----- Offline devices -----
+      int offline = 0;
+      sscanf(id(offline_devices).c_str(), "%d|", &offline);
+      if (offline > 0) {
+        std::string line = str_sprintf(offline == 1 ? tr("1 device offline: ", "1 Gerät offline: ")
+                                                    : tr("%d devices offline: ", "%d Geräte offline: "), offline) +
+                           id(offline_devices).substr(id(offline_devices).find('|') + 1);
+        int x1, y1, width, height;
+        auto measure = [&](const std::string &s) {
+          it.get_text_bounds(0, 0, s.c_str(), id(font_small), TextAlign::TOP_LEFT, &x1, &y1, &width, &height);
+          return width;
+        };
+        if (measure(line) > right - left - 52) {
+          while (measure(line + "...") > right - left - 52) {
+            do line.pop_back(); while (!line.empty() && (line.back() & 0xC0) == 0x80);  // keep UTF-8 characters whole
+          }
+          line += "...";
+        }
+        it.filled_rectangle(left, 438, right - left, 32, black);
+        it.print(left + 20, 454, id(icon_small), white, TextAlign::CENTER, alert);
+        it.print(left + 42, 454, id(font_small), white, TextAlign::CENTER_LEFT, line.c_str());
+      }
+
+      // ----- Rooms: three large rows, or up to six compact ones -----
+      const int x_rooms = 464, top = 50, bottom = offline > 0 ? 432 : 474;
+      it.filled_rectangle(449, 56, 1, bottom - 62, black);
+      const int count = std::min<int>(id(rooms).size(), 6);
+      if (id(rooms).size() > 6) ESP_LOGW("dashboard", "Only the first 6 of %d rooms fit", (int) id(rooms).size());
+      const bool large = count <= 3;
+      const int row = std::min(140, (bottom - top) / std::max(count, 1));
+      for (int i = 0; i < count; i++) {
+        const auto &[name, temperature, humidity, last_seen, entity] = id(rooms)[i];
+        const int y = top + i * row, middle = y + row / 2;
+        if (i > 0) dotted_row(x_rooms, right, y);
+
+        // Minutes since the thermometer's last message, -1 when unknown. Home Assistant sends UTC.
+        int minutes = -1;
+        int year, month_of_year, day_of_month, hour, minute, second;
+        if (last_seen != nullptr && sscanf(last_seen->state.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d", &year, &month_of_year,
+                                           &day_of_month, &hour, &minute, &second) == 6) {
+          ESPTime seen{};
+          seen.year = year;
+          seen.month = month_of_year;
+          seen.day_of_month = day_of_month;
+          seen.hour = hour;
+          seen.minute = minute;
+          seen.second = second;
+          seen.recalc_timestamp_utc(false);
+          minutes = std::max<int>(0, (now.timestamp - seen.timestamp) / 60);
+        }
+        const bool failed = std::isnan(temperature->state) || minutes > ${stale_after_hours} * 60;
+
+        std::string age;
+        if (last_seen == nullptr) age = tr("built-in", "eingebaut");
+        else if (minutes < 0) age = tr("age unknown", "Alter unbekannt");
+        else if (minutes < 120) age = str_sprintf(tr("%d min ago", "vor %d min"), minutes);
+        else if (minutes < 48 * 60) age = str_sprintf(tr("%d h ago", "vor %d h"), minutes / 60);
+        else age = str_sprintf(tr("%d days ago", "vor %d Tagen"), minutes / 1440);
+
+        if (large) {
+          text(x_rooms, y + 26, id(font_title), TextAlign::CENTER_LEFT, name);
+          text(right, y + 26, id(font_small), TextAlign::CENTER_RIGHT, age);
+          if (failed) {
+            text(x_rooms + 34, y + 84, id(icon_medium), TextAlign::CENTER, alert);
+            text(x_rooms + 82, y + 84, id(font_text), TextAlign::CENTER_LEFT, tr("No signal", "Kein Signal"));
+          } else {
+            text(x_rooms, y + 82, id(font_value), TextAlign::CENTER_LEFT, number(temperature->state, 1) + "°");
+            text(right, y + 84, id(font_title), TextAlign::CENTER_RIGHT, number(humidity->state, 0) + " %");
+          }
+        } else {
+          text(x_rooms, middle - 12, id(font_bold), TextAlign::CENTER_LEFT, name);
+          text(x_rooms, middle + 14, id(font_small), TextAlign::CENTER_LEFT, age);
+          if (failed) {
+            text(right, middle, id(icon_row), TextAlign::CENTER_RIGHT, alert);
+          } else {
+            text(right - 58, middle, id(font_row), TextAlign::CENTER_RIGHT, number(temperature->state, 1) + "°");
+            text(right, middle, id(font_small), TextAlign::CENTER_RIGHT, number(humidity->state, 0) + " %");
+          }
+        }
+      }
+
+font:                        # 1 bit per pixel, the panel has no grey
+  - { file: "gfonts://Inter@700", id: font_huge, size: 92, glyphs: "0123456789.,-°" }
+  - { file: "gfonts://Inter@700", id: font_value, size: 58, glyphs: "0123456789.,-°" }
+  - { file: "gfonts://Inter@700", id: font_row, size: 32, glyphs: "0123456789.,-°" }
+  - { file: "gfonts://Inter@700", id: font_title, size: 26, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@700", id: font_bold, size: 21, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@500", id: font_text, size: 23, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@500", id: font_small, size: 18, glyphsets: [GF_Latin_Core] }
+  - file: &icons { type: web, url: "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/v7.4.47/fonts/materialdesignicons-webfont.ttf" }
+    id: icon_huge
+    size: 140
+    glyphs: &weather_icons
+      - "\U000F0026"  # alert
+      - "\U000F0590"  # weather-cloudy
+      - "\U000F0591"  # weather-fog
+      - "\U000F0592"  # weather-hail
+      - "\U000F0593"  # weather-lightning
+      - "\U000F0594"  # weather-night
+      - "\U000F0595"  # weather-partly-cloudy
+      - "\U000F0596"  # weather-pouring
+      - "\U000F0597"  # weather-rainy
+      - "\U000F0598"  # weather-snowy
+      - "\U000F0599"  # weather-sunny
+      - "\U000F059D"  # weather-windy
+      - "\U000F059E"  # weather-windy-variant
+      - "\U000F067E"  # weather-lightning-rainy
+      - "\U000F067F"  # weather-snowy-rainy
+      - "\U000F0F2F"  # weather-cloudy-alert
+  - { file: *icons, id: icon_day, size: 90, glyphs: *weather_icons }
+  - { file: *icons, id: icon_medium, size: 66, glyphs: *weather_icons }
+  - { file: *icons, id: icon_row, size: 44, glyphs: ["\U000F0026"] }  # alert
+  - file: *icons
+    id: icon_small
+    size: 28
+    glyphs:
+      - "\U000F0026"  # alert
+      - "\U000F0079"  # battery
+      - "\U000F0083"  # battery-alert
+      - "\U000F06A5"  # power-plug

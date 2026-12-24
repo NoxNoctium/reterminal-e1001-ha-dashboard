@@ -1,0 +1,26 @@
+# One room on the dashboard. Include it once per room, see example.yaml.
+#
+#   name:    text on the screen
+#   entity:  Zigbee2MQTT device name, e.g. bedroom_thermometer
+#
+# Other thermometers: set temperature, humidity and last_seen to the full entity IDs. `entity` is then only a unique name.
+
+defaults:
+  temperature: sensor.${entity}_temperature
+  humidity: sensor.${entity}_humidity
+  last_seen: sensor.${entity}_last_seen
+
+sensor:
+  - { platform: homeassistant, id: "room_${entity}_temperature", entity_id: "${temperature}" }
+  - { platform: homeassistant, id: "room_${entity}_humidity", entity_id: "${humidity}" }
+
+text_sensor:
+  - { platform: homeassistant, id: "room_${entity}_seen", entity_id: "${last_seen}" }
+
+esphome:
+  on_boot:
+    - priority: 0
+      then:
+        - lambda: |-
+            id(rooms).emplace_back("${name}", id(room_${entity}_temperature), id(room_${entity}_humidity),
+                                   id(room_${entity}_seen), "${temperature}");

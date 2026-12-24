@@ -1,1 +1,189 @@
-# reterminal-e1001-ha-dashboard
+# reTerminal E1001 dashboard for Home Assistant
+
+A weather and room climate dashboard for the [Seeed Studio reTerminal E1001](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/)
+(7.5" e-paper, landscape), written in plain ESPHome YAML. The on-screen language is English or German.
+
+You only keep a small configuration with your own names and sensors. ESPHome loads the rest from this repository.
+
+For the larger reTerminal E1003 with touch screen, see
+[reterminal-e1003-ha-dashboard](https://github.com/NoxNoctium/reterminal-e1003-ha-dashboard).
+
+| Dashboard | Ten-day forecast | Room history |
+|---|---|---|
+| ![Dashboard with three rooms on battery](docs/dashboard.png) | ![Forecast for ten days](docs/forecast.png) | ![Temperature history of one room for 24 hours and 7 days](docs/history.png) |
+
+*German screen, rendered on a computer with sample data.*
+
+> **Status:** compiles with ESPHome 2026.12.2 and was tested on a computer against Home Assistant 2026.12.3. It has not
+> run on a real device yet.
+
+## Features
+
+- Current weather and a forecast for up to ten days from any Home Assistant `weather` entity with a daily forecast
+- Temperature and humidity of up to six rooms, one of them from the built-in sensor if you like
+- Warning symbol instead of the values when a thermometer is unavailable or was silent for more than 6 hours
+- Temperature history of each room for 24 hours and 7 days
+- Notice when important devices are offline
+- Adapts to the power supply:
+
+| | USB power | Battery |
+|---|---|---|
+| Refresh | every 5 minutes | every 30 minutes, deep sleep in between |
+| Buttons | react at once | wake the device and open their page |
+| Header | time of the last update | time of the last update, interval and battery level |
+
+If Home Assistant cannot be reached, the last picture stays on the screen. Its header shows how old it is.
+
+## Buttons
+
+| Button | Effect |
+|---|---|
+| Left, right | go through the pages: dashboard, ten-day forecast, history of each room |
+| Green | refresh and back to the dashboard |
+
+One minute after the last button, the screen returns to the dashboard. On battery, the device then goes to sleep.
+
+## Requirements
+
+- Home Assistant with the ESPHome Device Builder add-on, ESPHome 2026.12 or newer
+- A `weather` entity, for example from [dwd_weather](https://github.com/FL550/dwd_weather) (HACS) for Germany.
+  The *DWD Weather Warnings* integration built into Home Assistant has no forecast.
+- Thermometers. For Zigbee2MQTT, enable `last_seen`, so that silent sensors are detected:
+  1. In Zigbee2MQTT, set `advanced.last_seen` to `ISO_8601` and restart it.
+  2. In Home Assistant, open each thermometer's device page and enable its *Last seen* entity. It is disabled by default.
+
+## Setup
+
+Flashing replaces the factory firmware. Use a USB data cable for the first installation.
+
+1. In ESPHome Device Builder, create a new device named `reterminal-e1001` for the ESP32-S3 and skip the installation.
+2. Edit it and insert the `substitutions` and `packages` blocks from [`example.yaml`](example.yaml) at the top. Keep the
+   generated `api`, `ota` and `wifi` blocks. Enter your weather entity and your rooms.
+3. Install it over USB. Later updates work over Wi-Fi.
+4. Add the discovered device in Home Assistant.
+5. Open the device's options in the ESPHome integration and enable **Allow the device to perform Home Assistant
+   actions**. Without it, there is no forecast, no history and no offline notice.
+6. Press the green button.
+
+## Configuration
+
+Set these under `substitutions` in your own configuration. You only need the ones you want to change:
+
+| Name | Default | Meaning |
+|---|---|---|
+| `language` | `en` | `en` or `de` |
+| `weather_entity` | `weather.home` | the `weather` entity |
+| `stale_after_hours` | `"6"` | hours of silence before the warning symbol appears |
+| `refresh_mains` | `5min` | refresh interval on USB power |
+| `refresh_battery` | `30min` | refresh interval on battery |
+| `offline_label` | `reterminal` | Home Assistant label of the devices to watch |
+| `power_supply` | `auto` | `auto` detects USB power, `usb` or `battery` set it by hand |
+
+Each room is one line under `packages`, in the order of the screen:
+
+```yaml
+      - { path: room.yaml, vars: { name: Bedroom, entity: bedroom_thermometer } }
+```
+
+This reads `sensor.bedroom_thermometer_temperature`, `..._humidity` and `..._last_seen`, as Zigbee2MQTT names them. For
+other sensors, give the full entity IDs:
+
+```yaml
+      - path: room.yaml
+        vars:
+          name: Attic
+          entity: attic                       # any unique name
+          temperature: sensor.attic_temp
+          humidity: sensor.attic_rh
+          last_seen: sensor.attic_last_seen   # optional, a timestamp sensor
+```
+
+### Offline devices
+
+Tell Home Assistant which devices matter by giving them a label:
+
+1. Under *Settings > Areas, labels & zones > Labels*, create the label `reterminal`.
+2. Open a device under *Settings > Devices & services > Devices*, edit it and add the label. Repeat this for each device.
+
+The screen shows a black bar with the names of all labelled devices that are offline. No new installation is needed when you
+change the labels. A device counts as offline when Home Assistant reports all of its entities as *unavailable*. You can also
+label single entities.
+
+For Zigbee2MQTT devices, turn on `availability` in the Zigbee2MQTT settings. Home Assistant does not notice otherwise that
+they are gone.
+
+### Room history
+
+The history comes from Home Assistant's long-term statistics. A new sensor needs a few minutes before the first values
+appear. Sensors without a `state_class` have no statistics and therefore no history.
+
+### Built-in sensor
+
+The reTerminal has its own temperature and humidity sensor (Sensirion SHT4x). Use it for the room the device is in,
+instead of a separate thermometer:
+
+```yaml
+      - { path: room_builtin.yaml, vars: { name: Living room } }
+```
+
+The values also appear in Home Assistant as *Temperature* and *Humidity* of the device. For the history, the dashboard
+expects the entity `sensor.reterminal_e1001_temperature`. If yours has a different name, add
+`temperature: sensor.your_name` to the `vars`.
+
+The electronics can warm up the sensor, especially on USB power, where the device never sleeps. The device page in Home
+Assistant therefore has two correction values, which take effect without a new installation:
+
+| Number field | Initial value |
+|---|---|
+| Temperature offset on battery | 0 °C |
+| Temperature offset on USB power | -3 °C |
+
+The initial values are estimates. The second one is based on a user of the sister model E1002, who
+[measured about 3 °C too much](https://github.com/hrabanazviking/muse-gadget-sdk/pull/1). To find your own:
+
+1. Put a thermometer you trust next to the device for a few hours, once on battery and once on USB power.
+2. Add the difference to the number field: if the reTerminal shows 1.5 °C too much, lower the offset by 1.5.
+
+The humidity is corrected automatically along with the temperature. The device only accepts changes while it is awake, so
+set both values while it is connected to USB.
+
+### USB power
+
+`power_supply: auto` needs hardware v1.2 or newer. Seeed replaced the charger chip in that version, and only the new one tells
+the device about USB power ([schematic](https://files.seeedstudio.com/wiki/reterminal_e10xx/res/202004307_reTerminal_E1001_V1_2_SCH_251120.pdf)).
+On older hardware the dashboard assumes battery, even on USB. If the plug symbol does not appear in the top right corner while
+USB is connected, set `power_supply` to `usb` or `battery` yourself.
+
+### Updates
+
+ESPHome checks this repository for updates once a day when you install. To stay on a fixed version, set `ref` to a commit.
+
+## Hardware
+
+| Part of the reTerminal E1001 | Used for |
+|---|---|
+| 7.5" e-paper, 800 x 480 | the dashboard, in black and white. The panel can show four grey levels, but ESPHome 2026.12 does not support them |
+| Three buttons | pages, refresh, wake up |
+| Temperature and humidity sensor (SHT4x) | a room, see [Built-in sensor](#built-in-sensor) |
+| 2000 mAh battery, charger | battery level, detecting USB power |
+| Wi-Fi | Home Assistant, updates |
+| Buzzer, green LED, microphone, Bluetooth | not used |
+| microSD slot | switched off, because an inserted card [garbles the picture](https://github.com/esphome/esphome/issues/23367) otherwise |
+| Clock chip (PCF8563, needs a CR1220 coin cell) | not used, the time comes from Home Assistant |
+| Expansion header (3.3 V, I²C, UART, GPIO2, GPIO46) | not used, free for more sensors |
+
+## Good to know
+
+- **Landscape only:** the stand and the wall mount of the E1001 only fit landscape.
+- **Battery life:** estimated at one and a half to two and a half months with 30-minute refreshes, not measured.
+- **Plugging in USB** does not wake the device. It notices USB power at the next refresh or when you press a button.
+- **Updates over Wi-Fi** need a device that is awake: plug in USB, then press the green button.
+
+## License
+
+[MIT](LICENSE). Parts are based on [vcanuel/reterminal-e1003-ha](https://github.com/vcanuel/reterminal-e1003-ha), also
+MIT, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+This repository contains no fonts and no firmware. The build downloads [Inter](https://github.com/rsms/inter) and
+[Material Design Icons](https://github.com/Templarian/MaterialDesign-Webfont). A compiled firmware also contains
+ESPHome's C++ code, which is licensed under the GPLv3. That matters if you distribute firmware files.

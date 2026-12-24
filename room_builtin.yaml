@@ -1,0 +1,62 @@
+# A room measured by the reTerminal's built-in SHT4x sensor. Include it at most once, see example.yaml.
+#
+#   name:         text on the screen
+#   temperature:  entity ID of the temperature below in Home Assistant, for the history
+#
+# The electronics warm up the sensor. Two number fields on the device page in Home Assistant correct this, one for
+# battery and one for USB power, where the device never sleeps and gets warmer. The humidity is corrected to match.
+# The initial values are estimates. Measure your own, see README.md.
+
+defaults:
+  temperature: sensor.reterminal_e1001_temperature
+
+sensor:
+  - platform: sht4x
+    id: builtin_sensor
+    i2c_id: i2c_sensors
+    temperature:
+      name: Temperature
+      id: builtin_temperature
+      filters:
+        - offset: !lambda "return id(on_mains) ? id(offset_mains).state : id(offset_battery).state;"
+    humidity:
+      name: Humidity
+      id: builtin_humidity
+      filters:
+        - rh_correction:
+            sensor_id: builtin_temperature
+            temperature_offset: !lambda "return id(on_mains) ? id(offset_mains).state : id(offset_battery).state;"
+
+number:
+  - &offset
+    platform: template
+    id: offset_battery
+    name: Temperature offset on battery
+    icon: mdi:thermometer-plus
+    entity_category: config
+    unit_of_measurement: "°C"
+    mode: box
+    min_value: -10
+    max_value: 10
+    step: 0.1
+    initial_value: 0         # the device is still cold when it wakes up and measures
+    restore_value: true
+    optimistic: true
+    set_action:              # runs when changed in Home Assistant, not at boot
+      - delay: 100ms         # the new value is stored right after this action has started
+      - component.update: builtin_sensor
+      - delay: 100ms
+      - script.execute: refresh
+  - <<: *offset
+    id: offset_mains
+    name: Temperature offset on USB power
+    initial_value: -3
+
+esphome:
+  on_boot:
+    - priority: 0
+      then:
+        - lambda: id(rooms).emplace_back("${name}", id(builtin_temperature), id(builtin_humidity), nullptr, "${temperature}");
+        # Measure right after waking up, before Wi-Fi warms up the device. The power supply selects the offset.
+        - script.execute: read_power
+        - component.update: builtin_sensor
