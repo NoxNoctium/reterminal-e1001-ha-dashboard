@@ -79,6 +79,7 @@ Set these under `substitutions` in your own configuration. You only need the one
 | `stale_after_hours` | `"6"` | hours of silence before the warning symbol appears |
 | `refresh_mains` | `5min` | refresh interval on USB power |
 | `refresh_battery` | `30min` | refresh interval on battery |
+| `battery_empty_at` | `"5"` | percent at which the screen only asks to charge the battery |
 | `offline_label` | `reterminal` | Home Assistant label of the devices to watch |
 | `power_supply` | `auto` | `auto` detects USB power, `usb` or `battery` set it by hand |
 
@@ -179,6 +180,8 @@ ESPHome checks this repository for updates once a day when you install. To stay 
 
 - **Landscape only:** the stand and the wall mount of the E1001 only fit landscape.
 - **Battery life:** estimated at one and a half to two and a half months with 30-minute refreshes, not measured.
+- **Empty battery:** at 5 % the screen shows a large notice instead of the dashboard. The limit is not lower because the voltage
+  can collapse when Wi-Fi starts, before the notice is drawn. The dashboard returns with USB power or above 15 %.
 - **Plugging in USB** does not wake the device. It notices USB power at the next refresh or when you press a button.
 - **Updates over Wi-Fi** need a device that is awake: plug in USB, then press the green button.
 
