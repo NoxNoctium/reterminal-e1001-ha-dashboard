@@ -67,6 +67,8 @@ globals:
     type: std::string
   - id: pending_answers      # from Home Assistant, during a refresh
     type: int
+  - id: actions_blocked      # Home Assistant did not answer, so it probably does not allow actions
+    type: bool
   - id: pending_history
     type: int
   - id: history_request      # number of the latest request, to ignore late answers to earlier ones
@@ -337,7 +339,7 @@ script:
                   type: daily
                 capture_response: true
                 response_template: |-
-                  {%- for f in response['${weather_entity}'].forecast[:10] -%}
+                  {%- for f in response['${weather_entity}'].forecast[:10] if f.temperature is number -%}
                   {%- set day = as_local(as_datetime(f.datetime)) -%}
                   {{ f.condition }}|{{ f.temperature | round(0) | int }}|{{ (f.templow if f.templow is number else f.temperature) | round(0) | int }}|{{ f.precipitation | default(0, true) | round(1) }}|{{ day.weekday() }}|{{ day.day }}
                   {% endfor -%}
@@ -390,7 +392,10 @@ script:
                 condition:
                   lambda: return id(pending_answers) <= 0;
                 timeout: 10s
-            - lambda: id(updated_at) = id(ha_time).now().timestamp;
+            - lambda: |-
+                id(actions_blocked) = id(pending_answers) > 0;
+                if (id(actions_blocked)) ESP_LOGW("dashboard", "No answer from Home Assistant. Allow actions for this device, see README.md");
+                id(updated_at) = id(ha_time).now().timestamp;
             - if:
                 condition:
                   lambda: return id(page) == 0;
@@ -635,11 +640,18 @@ display:
           if (rain > 0) text(x, 390, id(font_small), TextAlign::CENTER, number(rain, 1) + " mm");
         }
       }
-      if (days == 0)
-        text(ten_days ? center : left + 210, ten_days ? 260 : 320, id(font_text), TextAlign::CENTER,
-             tr("No forecast received", "Keine Vorhersage erhalten"));
+      if (days == 0) {
+        const int x = ten_days ? center : left + 210, y = ten_days ? 250 : 310;
+        if (id(actions_blocked)) {
+          text(x, y, id(font_text), TextAlign::CENTER, tr("Home Assistant does not answer", "Home Assistant antwortet nicht"));
+          text(x, y + 32, id(font_small), TextAlign::CENTER,
+               tr("Allow actions in the ESPHome device options", "In den ESPHome-Optionen Aktionen erlauben"));
+        } else {
+          text(x, y, id(font_text), TextAlign::CENTER, tr("No forecast received", "Keine Vorhersage erhalten"));
+        }
+      }
       if (ten_days) {
-        dotted_row(left, right, 262);
+        if (days > 5) dotted_row(left, right, 262);
         return;
       }
 
@@ -705,12 +717,12 @@ display:
         }
         const bool failed = std::isnan(temperature->state) || minutes > ${stale_after_hours} * 60;
 
-        std::string age;
-        if (last_seen == nullptr) age = tr("built-in", "eingebaut");
-        else if (minutes < 0) age = tr("age unknown", "Alter unbekannt");
-        else if (minutes < 120) age = str_sprintf(tr("%d min ago", "vor %d min"), minutes);
-        else if (minutes < 48 * 60) age = str_sprintf(tr("%d h ago", "vor %d h"), minutes / 60);
-        else age = str_sprintf(tr("%d days ago", "vor %d Tagen"), minutes / 1440);
+        std::string age = large ? "" : tr("updated ", "zuletzt ");
+        if (last_seen == nullptr) age = tr("just now", "gerade eben");
+        else if (minutes < 0) age = tr("update unknown", "zuletzt unbekannt");
+        else if (minutes < 120) age += str_sprintf(tr("%d min ago", "vor %d min"), minutes);
+        else if (minutes < 48 * 60) age += str_sprintf(tr("%d h ago", "vor %d h"), minutes / 60);
+        else age += str_sprintf(tr("%d days ago", "vor %d Tagen"), minutes / 1440);
 
         if (large) {
           text(x_rooms, y + 26, id(font_title), TextAlign::CENTER_LEFT, name);

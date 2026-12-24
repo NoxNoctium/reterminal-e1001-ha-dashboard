@@ -14,8 +14,8 @@ For the larger reTerminal E1003 with touch screen, see
 
 *German screen, rendered on a computer with sample data.*
 
-> **Status:** compiles with ESPHome 2026.12.2 and was tested on a computer against Home Assistant 2026.12.3. It has not
-> run on a real device yet.
+> **Status:** runs on an E1001 with hardware v1.2 and ESPHome 2026.12.2. Waking up with the buttons and battery life have not
+> been confirmed yet.
 
 ## Features
 
@@ -59,10 +59,13 @@ Flashing replaces the factory firmware. Use a USB data cable for the first insta
 1. In ESPHome Device Builder, create a new device named `reterminal-e1001` for the ESP32-S3 and skip the installation.
 2. Edit it and replace its content with [`example.yaml`](example.yaml). Enter your weather entity and your rooms. Copy the
    generated `api` and `ota` blocks back in if you want encryption and an update password.
-3. Install it over USB. Later updates work over Wi-Fi.
+3. Slide the power switch on the back to **ON** and install over USB. Later updates work over Wi-Fi. If the browser cannot
+   connect, download the firmware in the *factory* format and write it to address `0x0` with Espressif's
+   [Flash Download Tool](https://docs.espressif.com/projects/esp-test-tools/en/latest/esp32s3/production_stage/tools/flash_download_tool.html).
 4. Add the discovered device in Home Assistant.
 5. Open the device's options in the ESPHome integration and enable **Allow the device to perform Home Assistant
-   actions**. Without it, there is no forecast, no history and no offline notice.
+   actions**. Without it, there is no forecast, no history and no offline notice, and the screen says "Home Assistant does
+   not answer".
 6. Press the green button.
 
 ## Configuration
