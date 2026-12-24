@@ -10,7 +10,7 @@ For the larger reTerminal E1003 with touch screen, see
 
 | Dashboard | Next 24 hours |
 |---|---|
-| ![Dashboard with weather warning and ventilation tip](docs/dashboard.png) | ![Temperature and precipitation by the hour](docs/hourly.png) |
+| ![Dashboard with ventilation tip and offline notice](docs/dashboard.png) | ![Temperature and precipitation by the hour](docs/hourly.png) |
 | **Ten-day forecast** | **Room history** |
 | ![Forecast for ten days](docs/forecast.png) | ![Temperature history of one room for 24 hours and 7 days](docs/history.png) |
 
@@ -28,7 +28,7 @@ For the larger reTerminal E1003 with touch screen, see
 - Temperature history of each room for 24 hours and 7 days
 - Severe weather warnings of the German weather service (DWD)
 - Ventilation tip: which rooms benefit from outside air right now
-- Moon phase with the date of the next full or new moon
+- Current moon phase
 - Notice when important devices are offline
 - Adapts to the power supply:
 
@@ -139,11 +139,11 @@ Mark the outdoor thermometer with `outdoor: true`:
 
 | Tip | Shown for a room when |
 |---|---|
-| Airing helps | its humidity is at least 60 %, the outside dew point is at least 3 °C lower, and it is not warmer outside |
-| Airing cools | it is at least 25 °C inside, at least 2 °C cooler outside, and the outside dew point is not higher |
+| Airing recommended | its humidity is at least 60 %, the outside dew point is at least 3 °C lower, and it is not warmer outside |
+| Airing recommended (cools) | it is at least 25 °C inside, at least 2 °C cooler outside, and the outside dew point is not higher |
 
 The dew point tells how much water the air really holds, so the tip is also right when cold outside air has a high relative
-humidity. Turn it off with the switch *Ventilation tip* on the device page in Home Assistant; it takes effect with the next
+humidity. There is no tip while the weather entity reports rain, snow, hail or a thunderstorm. Turn it off with the switch *Ventilation tip* on the device page in Home Assistant; it takes effect with the next
 refresh. The tip gives way when both black bars are visible.
 
 ### Room history

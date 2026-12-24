@@ -841,36 +841,27 @@ display:
                number(id(weather_wind).state, 0) + " km/h");
       dotted_row(left, 436, 236);
 
-      // ----- Moon: its current shape and the date of the next full or new moon -----
+      // ----- Moon: its current shape and phase -----
       // Angle between moon and sun in degrees, 0: new, 180: full. Main terms from Meeus, Astronomical Algorithms, ch. 48.
-      auto moon_angle = [](double time) {
-        const double t = (time - 946728000.0) / 86400 / 36525, rad = M_PI / 180;  // centuries since the year 2000
-        const double d = 297.8501921 + 445267.1114034 * t, sun = (357.5291092 + 35999.0502909 * t) * rad;
-        const double moon = (134.9633964 + 477198.8675055 * t) * rad, d2 = fmod(2 * d, 360) * rad;
-        const double angle = d + 6.289 * sin(moon) - 2.1 * sin(sun) + 1.274 * sin(d2 - moon) + 0.658 * sin(d2) +
-                             0.214 * sin(2 * moon) + 0.11 * sin(d2 / 2);
-        return angle - 360 * floor(angle / 360);
-      };
-      const double angle = moon_angle(now.timestamp);
-      const int target = angle < 180 ? 180 : 360;
-      double next_phase = now.timestamp;
-      for (int i = 0; i < 6; i++) {
-        double missing = target - moon_angle(next_phase);
-        if (missing > 180 && i > 0) missing -= 360;
-        next_phase += missing / 12.1907 * 86400;
-      }
-      const int moon_x = 416, moon_y = 172, moon_radius = 17;
+      const double t = (now.timestamp - 946728000.0) / 86400 / 36525, rad = M_PI / 180;  // centuries since the year 2000
+      const double d = 297.8501921 + 445267.1114034 * t, sun = (357.5291092 + 35999.0502909 * t) * rad;
+      const double moon = (134.9633964 + 477198.8675055 * t) * rad, d2 = fmod(2 * d, 360) * rad;
+      double angle = d + 6.289 * sin(moon) - 2.1 * sin(sun) + 1.274 * sin(d2 - moon) + 0.658 * sin(d2) +
+                     0.214 * sin(2 * moon) + 0.11 * sin(d2 / 2);
+      angle -= 360 * floor(angle / 360);
+      const int moon_x = 390, moon_y = 170, moon_radius = 20;
       it.filled_circle(moon_x, moon_y, moon_radius + 2, black);
       for (int y = -moon_radius; y <= moon_radius; y++) {  // lit from the right while waxing, as seen from the north
         const float half = sqrtf(moon_radius * moon_radius - y * y), edge = half * cosf(angle * M_PI / 180);
         const int from = lroundf(angle < 180 ? edge : -half), to = lroundf(angle < 180 ? half : -edge);
         if (to > from) it.filled_rectangle(moon_x + from, moon_y + y, to - from + 1, 1, white);
       }
-      const auto phase_date = ESPTime::from_epoch_local((time_t) next_phase);
-      const std::string phase_name = target == 180 ? tr("Full ", "Voll ") : tr("New ", "Neu ");
-      text(436, 212, id(font_small), TextAlign::CENTER_RIGHT,
-           phase_name + (german ? str_sprintf("%d.%d.", phase_date.day_of_month, phase_date.month)
-                                : str_sprintf("%d %.3s", phase_date.day_of_month, MONTHS[0][phase_date.month - 1])));
+      // Full and new moon last about one day before and after the exact time
+      text(moon_x, 212, id(font_small), TextAlign::CENTER,
+           fabs(angle - 180) < 12            ? tr("full moon", "Vollmond")
+           : angle < 12 || angle > 360 - 12 ? tr("new moon", "Neumond")
+           : angle < 180                    ? tr("waxing", "zunehmend")
+                                            : tr("waning", "abnehmend"));
 
       // ----- Black bars at the bottom: weather warning, offline devices -----
       std::vector<std::string> bars;
@@ -922,7 +913,10 @@ display:
       };
 
       // ----- Ventilation tip: rooms where outside air removes moisture, otherwise rooms that it cools -----
-      if (id(ventilation_tip).state && id(outdoor_room) >= 0 && bars.size() < 2) {
+      bool raining = false;
+      for (const char *key : {"rainy", "pouring", "lightning", "lightning-rainy", "hail", "snowy-rainy", "snowy"})
+        raining |= id(weather_condition).state == key;
+      if (id(ventilation_tip).state && id(outdoor_room) >= 0 && !raining && bars.size() < 2) {
         auto dew_point = [](float temperature, float humidity) {  // Magnus formula
           const float x = logf(humidity / 100) + 17.62f * temperature / (243.12f + temperature);
           return 243.12f * x / (17.62f - x);
@@ -947,11 +941,12 @@ display:
             dotted_row(left, 436, 412);
             text(left + 22, 444, id(icon_row), TextAlign::CENTER, window);
             text(left + 56, 433, id(font_bold), TextAlign::CENTER_LEFT,
-                 humid.empty() ? tr("Airing cools", "Lüften kühlt") : tr("Airing helps", "Lüften lohnt sich"));
+                 humid.empty() ? tr("Airing recommended (cools)", "Lüften empfohlen (kühlt)")
+                               : tr("Airing recommended", "Lüften empfohlen"));
             text(left + 56, 458, id(font_small), TextAlign::CENTER_LEFT, fit(names, id(font_small), 364));
           } else {
             text(left + 14, 420, id(icon_small), TextAlign::CENTER, window);
-            text(left + 36, 420, id(font_small), TextAlign::CENTER_LEFT, fit(tr("Air: ", "Lüften: ") + names, id(font_small), 384));
+            text(left + 36, 420, id(font_small), TextAlign::CENTER_LEFT, fit(tr("Airing recommended: ", "Lüften empfohlen: ") + names, id(font_small), 384));
           }
         }
       }
