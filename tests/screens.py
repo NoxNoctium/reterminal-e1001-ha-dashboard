@@ -226,6 +226,8 @@ class HomeAssistant:
                 answers = {name: data.get(name, default) for name, default in fields.items()}
                 answers = {name: answer for name, answer in answers.items() if answer is not None}
             step = await self.post("/api/config/config_entries/flow/" + step["flow_id"], answers)
+            if step.get("errors"):
+                raise RuntimeError(f"Cannot add {integration}: {step['errors']}")
         return step["result"]["entry_id"]
 
     async def set_weather(self, condition="rainy", **values):
@@ -582,9 +584,8 @@ async def main():
             sys.exit((OUTPUT / "build.log").read_text()[-3000:])
     program = next((TESTS / ".esphome").glob("build/dashboard-test/**/program"))
 
-    (OUTPUT / "mosquitto.conf").write_text("listener 1883 127.0.0.1\nallow_anonymous true\n")
     os.environ["PATH"] += ":/usr/sbin"
-    broker = start("mosquitto", "mosquitto", "-c", str(OUTPUT / "mosquitto.conf"))
+    broker = start("mosquitto", "mosquitto", "-p", "1883")  # without a configuration, only for this computer
     home, device = HomeAssistant(), Device(program)
     print("Starting Home Assistant")
     try:
