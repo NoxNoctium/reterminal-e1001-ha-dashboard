@@ -1179,10 +1179,18 @@ display:
         it.filled_rectangle(x, y - 2, 1, 5, white);
       }
       it.circle(moon_x, moon_y, moon_radius, white);
+      static const int SEAS[][3] = {{-8, -9, 7}, {-12, 2, 6}, {4, -8, 5}, {9, -2, 5}, {15, -8, 3}, {-6, 11, 4}};  // x, y, radius
+      static const int CRATERS[][3] = {{3, 17, 3}, {11, 11, 2}, {1, 6, 2}, {-14, 14, 2}, {18, 3, 2}, {-1, -18, 2}};
       for (int y = -moon_radius; y <= moon_radius; y++) {  // lit from the right while waxing, as seen from the north
         const float half = sqrtf(moon_radius * moon_radius - y * y), edge = half * cosf(angle * M_PI / 180);
         const int from = lroundf(angle < 180 ? edge : -half), to = lroundf(angle < 180 ? half : -edge);
-        if (to > from) it.filled_rectangle(moon_x + from, moon_y + y, to - from + 1, 1, white);
+        for (int x = from; x <= to; x++) {
+          auto distance = [&](const int *c) { return (x - c[0]) * (x - c[0]) + (y - c[1]) * (y - c[1]); };
+          bool dark = false;
+          for (const auto &sea : SEAS) dark |= distance(sea) <= sea[2] * sea[2] && (x + y) % 2 == 0;  // every other pixel: grey
+          for (const auto &crater : CRATERS) dark |= abs(distance(crater) - crater[2] * crater[2]) <= crater[2] / 2;
+          if (!dark) it.draw_pixel_at(moon_x + x, moon_y + y, white);
+        }
       }
       it.print(moon_x, 69, id(font_tiny), white, TextAlign::CENTER, tr("Moon", "Mond"));
       // Full and new moon last about one day before and after the exact time
@@ -1308,12 +1316,12 @@ display:
         const int minutes = minutes_since(last_seen);
         const bool failed = has_failed(temperature, last_seen);
 
-        std::string age = large ? "" : tr("updated ", "zuletzt ");
-        if (minutes < 0) age = tr("update unknown", "zuletzt unbekannt");
-        else if (minutes == 0) age += tr("<1 min ago", "vor <1 min");
-        else if (minutes < 120) age += str_sprintf(tr("%d min ago", "vor %d min"), minutes);
-        else if (minutes < 48 * 60) age += str_sprintf(tr("%d h ago", "vor %d h"), minutes / 60);
-        else age += str_sprintf(tr("%d days ago", "vor %d Tagen"), minutes / 1440);
+        std::string age;
+        if (minutes < 0) age = tr("unknown", "unbekannt");
+        else if (minutes == 0) age = tr("<1 min ago", "vor <1 min");
+        else if (minutes < 120) age = str_sprintf(tr("%d min ago", "vor %d min"), minutes);
+        else if (minutes < 48 * 60) age = str_sprintf(tr("%d h ago", "vor %d h"), minutes / 60);
+        else age = str_sprintf(tr("%d days ago", "vor %d Tagen"), minutes / 1440);
 
         if (large) {
           text(x_rooms, y + 26, id(font_title), TextAlign::CENTER_LEFT, name);
