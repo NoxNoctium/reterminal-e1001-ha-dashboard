@@ -8,7 +8,7 @@ namespace dashboard {
 inline void draw_chart(int x_left, int x_right, const std::vector<Point> &all_points, int range_days) {
   const time_t end = now().timestamp;
   const int range = range_days * 1440;
-  text(x_left, 108, font_bold, TextAlign::CENTER_LEFT, range_days == 1 ? tr("24 hours", "24 Stunden") : tr("7 days", "7 Tage"));
+  text(x_left, 108, font_bold, TextAlign::CENTER_LEFT, range_days == 1 ? tr("last_24_hours") : tr("last_7_days"));
 
   struct ChartPoint {
     int minutes_ago;
@@ -20,20 +20,20 @@ inline void draw_chart(int x_left, int x_right, const std::vector<Point> &all_po
     if (minutes_ago <= range) points.push_back({minutes_ago, point.temperature});
   }
   if (points.size() < 2) {
-    text((x_left + x_right) / 2, 280, font_text, TextAlign::CENTER, tr("No history available", "Kein Verlauf vorhanden"));
+    text((x_left + x_right) / 2, 280, font_text, TextAlign::CENTER, tr("no_history"));
     return;
   }
 
   auto colder = [](const ChartPoint &a, const ChartPoint &b) { return a.temperature < b.temperature; };
   const auto lowest = std::min_element(points.begin(), points.end(), colder);
   const auto highest = std::max_element(points.begin(), points.end(), colder);
-  auto label = [&](const char *name, const ChartPoint &point) {
+  auto label = [&](const std::string &name, const ChartPoint &point) {
     const ESPTime time = ESPTime::from_epoch_local(end - point.minutes_ago * 60);
-    return std::string(name) + number(point.temperature, 1) + "°  " +
+    return name + " " + number(point.temperature, 1) + "°  " +
            (range_days == 1 ? "" : weekday_short(time.day_of_week - 1) + " ") + clock_time(time.hour, time.minute);
   };
-  text(x_left, 136, font_small, TextAlign::CENTER_LEFT, label("min ", *lowest));
-  text(x_right, 136, font_small, TextAlign::CENTER_RIGHT, label("max ", *highest));
+  text(x_left, 136, font_small, TextAlign::CENTER_LEFT, label(tr("lowest"), *lowest));
+  text(x_right, 136, font_small, TextAlign::CENTER_RIGHT, label(tr("highest"), *highest));
 
   // Vertical axis: the smallest step that needs at most seven lines
   float step = 0;

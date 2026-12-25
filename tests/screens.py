@@ -7,6 +7,7 @@
 
     uv run tests/screens.py            compare; differences end up in tests/output
     uv run tests/screens.py --accept   take over the new pictures, after looking at them
+    uv run tests/screens.py --language fr   only draw them in another language, into tests/output
 
 Needs uv, a C++ compiler, mosquitto and libfaketime. On Debian and Ubuntu: apt install g++ mosquitto faketime
 The first run downloads ESPHome and Home Assistant into tests/.cache.
@@ -39,6 +40,7 @@ CACHE, EXPECTED, OUTPUT = TESTS / ".cache", TESTS / "expected", TESTS / "output"
 URL = "http://127.0.0.1:8123"
 WARNINGS = "sensor.warning_level"
 MORNING = "2026-12-25 09:30:00"  # in UTC. The demo home stands still at 10:30 local time.
+LANGUAGE = sys.argv[sys.argv.index("--language") + 1] if "--language" in sys.argv else "de"
 problems, accepted = [], set()
 
 
@@ -127,6 +129,8 @@ class Device:
         """Compares what is on the screen with the expected picture. Like e-paper, the screen keeps it during sleep."""
         picture = Image.open(self.screen).convert("1")
         picture.save(OUTPUT / f"{name}.png", optimize=True)
+        if LANGUAGE != "de":
+            return
         expected = EXPECTED / f"{name}.png"
         if "--accept" in sys.argv and name not in accepted:  # the same picture can be expected again later
             shutil.copy(OUTPUT / f"{name}.png", expected)
@@ -580,7 +584,7 @@ async def main():
     esphome, hass = install("esphome", "3.13", f"esphome=={ESPHOME}"), install("hass", "3.14", f"homeassistant=={HOME_ASSISTANT}")
     print("Building the dashboard for this computer")
     with open(OUTPUT / "build.log", "w") as log:
-        if subprocess.run([esphome, "compile", TESTS / "firmware.yaml"], stdout=log, stderr=log).returncode:
+        if subprocess.run([esphome, "-s", "language", LANGUAGE, "compile", TESTS / "firmware.yaml"], stdout=log, stderr=log).returncode:
             sys.exit((OUTPUT / "build.log").read_text()[-3000:])
     program = next((TESTS / ".esphome").glob("build/dashboard-test/**/program"))
 

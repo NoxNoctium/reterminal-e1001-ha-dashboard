@@ -48,11 +48,11 @@ inline void draw_hours() {
 
   if (dry) {
     text(CENTER, 410, font_text, TextAlign::CENTER,
-         tr("No precipitation in the next 24 hours", "Kein Niederschlag in den nächsten 24 Stunden"));
+         tr("no_precipitation"));
     return;
   }
   text(LEFT, 334, font_small, TextAlign::CENTER_LEFT,
-       tr("Precipitation, total ", "Niederschlag, gesamt ") + number(total, 1) + " mm");
+       tr("precipitation_total", {{"amount", number(total, 1)}}));
   const float scale = 60 / std::max(most, 1.0f);
   for (int i = 0; i < count; i++) {
     const int height = lroundf((*hours)[i].precipitation * scale);

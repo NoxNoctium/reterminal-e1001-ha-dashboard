@@ -16,6 +16,7 @@ jobs:
       - run: pipx install uv
       - run: sudo apt-get update && sudo apt-get install -y mosquitto faketime && sudo systemctl stop mosquitto
       - run: g++ -std=c++20 -Wall -Wextra -o /tmp/logic tests/logic.cpp && /tmp/logic
+      - run: uv run tests/translations.py
       - run: uv run tests/screens.py
       - uses: actions/upload-artifact@v5
         if: failure()

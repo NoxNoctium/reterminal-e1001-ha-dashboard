@@ -127,7 +127,9 @@ api:
     - action: language
       variables: { german: bool }
       then:
-        - lambda: dashboard::settings.german = german;
+        - lambda: |-
+            dashboard::load_texts(R"json(${english_texts | tojson})json");
+            if (german) dashboard::load_texts(R"json(${texts | tojson})json");
     - action: speed          # how many milliseconds a second lasts
       variables: { second: int }
       then:

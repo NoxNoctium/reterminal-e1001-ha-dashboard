@@ -17,7 +17,8 @@ Users only include `dashboard.yaml` and one file per room. Everything else is be
 | `firmware/cpp/data.h` | settings, rooms, answers, state |
 | `firmware/cpp/questions.h` | which page asks what, and how the answers are read |
 | `firmware/cpp/cycle.h` | what a button does, when to refresh, when to sleep |
-| `firmware/cpp/canvas.h` | text, lines, icons, weather symbols, both languages |
+| `firmware/cpp/canvas.h` | text, lines, icons, weather symbols |
+| `firmware/translations/`, `firmware/cpp/translations.h` | all texts, one file per language, see [translations.md](translations.md) |
 | `firmware/cpp/page_*.h`, `screen.h` | one file per page, and the frame around them |
 
 ESPHome copies `firmware/cpp` into the build and includes the files after its own code. That is why they can use the IDs from the
@@ -37,6 +38,7 @@ Some rules keep this simple:
 
 ```
 g++ -std=c++20 -o /tmp/logic tests/logic.cpp && /tmp/logic    # calculations, one second
+uv run tests/translations.py                                 # texts, one second
 uv run tests/screens.py                                      # everything else, about one minute
 ```
 
@@ -50,7 +52,7 @@ shows some of them.
 It needs [uv](https://docs.astral.sh/uv/), a C++ compiler, mosquitto and libfaketime, on Debian and Ubuntu:
 `apt install g++ mosquitto faketime`. The first run also downloads ESPHome and Home Assistant.
 
-GitHub runs both tests after every push and builds the firmware for the device.
+GitHub runs all tests after every push and builds the firmware for the device.
 
 ## Releases
 

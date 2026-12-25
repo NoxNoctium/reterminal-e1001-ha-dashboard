@@ -107,6 +107,15 @@ static void test_numbers() {
   expect("no value", format_number(NAN, 1, '.'), "--");
 }
 
+static void test_texts() {
+  using Values = std::vector<std::pair<const char *, std::string>>;
+  expect("any order", fill_in("{b} of {a}, {b}", Values{{"a", "10"}, {"b", "3"}}), "3 of 10, 3");
+  expect("braces in a value stay", fill_in("{a}!", Values{{"a", "{b}"}, {"b", "x"}}), "{b}!");
+  expect("unknown word", fill_in("{c} {", Values{{"a", "1"}}), "{c} {");
+  expect("interval", with_space("30min"), "30 min");
+  expect("interval", with_space("1.5 h"), "1.5 h");
+}
+
 static void test_batteries() {
   const auto sorted = sort_batteries({{"Door", 12}, {"Window", -1}, {"Kitchen", -1}, {"Kitchen", 8}});
   expect("one entry per device", sorted.size(), 3u);
@@ -121,6 +130,7 @@ int main() {
   test_moon();
   test_air();
   test_numbers();
+  test_texts();
   test_batteries();
   std::cout << (failures == 0 ? "All calculations are correct\n" : "There are failures\n");
   return failures == 0 ? 0 : 1;

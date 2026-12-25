@@ -4,8 +4,8 @@ font:
   - { file: "gfonts://Inter@700", id: font_huge, size: 66, glyphs: "0123456789.,-°" }
   - { file: "gfonts://Inter@700", id: font_value, size: 58, glyphs: "0123456789.,-°" }
   - { file: "gfonts://Inter@700", id: font_row, size: 32, glyphs: "0123456789.,-°" }
-  - { file: "gfonts://Inter@700", id: font_notice, size: 76, glyphs: " ABaeklmprtuy" }
-  - { file: "gfonts://Inter@700", id: font_notice_small, size: 44, glyphs: " BPacdefghilnrstu" }
+  - { file: "gfonts://Inter@700", id: font_notice, size: 76, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@700", id: font_notice_small, size: 44, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@700", id: font_title, size: 26, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@700", id: font_bold, size: 21, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@700", id: font_bold_small, size: 18, glyphsets: [GF_Latin_Core] }

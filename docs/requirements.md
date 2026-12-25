@@ -14,7 +14,7 @@ one is checked:
 | I1 | Runs on the reTerminal E1001: 800 x 480, black and white, landscape, hardware v1.0 to v1.2 | device (v1.2) |
 | I2 | The user keeps only a short YAML with their own names; ESPHome loads the rest from GitHub. It stays valid across versions | firmware build |
 | I3 | Everything optional can be left out: warnings, calendar, list, outdoor thermometer, built-in sensor | firmware build |
-| I4 | English or German on the screen, English in code and documentation | screens |
+| I4 | English or German on the screen, both complete. Another language only needs a text file, English fills its gaps. English in code and documentation | screens, `tests/translations.py` |
 | I5 | MIT license; the repository contains no fonts, no firmware and no personal data | review |
 
 ## Dashboard

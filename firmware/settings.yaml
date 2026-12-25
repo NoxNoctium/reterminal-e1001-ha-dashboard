@@ -1,5 +1,10 @@
 # Hands the settings from dashboard.yaml to the C++ files, which cannot see substitutions.
 
+# One file per language in firmware/translations. English fills the gaps of an incomplete one.
+substitutions:
+  english_texts: !include translations/en.yaml
+  texts: !include translations/${language}.yaml
+
 esphome:
   includes:
     - cpp
@@ -8,7 +13,6 @@ esphome:
       then:
         - lambda: |-
             dashboard::settings = {
-                .german = strcmp("${language}", "de") == 0,
                 .stale_after_hours = ${stale_after_hours},
                 .night_from = ${night_from},
                 .night_until = ${night_until},
@@ -17,3 +21,5 @@ esphome:
                 .calendar = strlen("${calendar_entity}") > 0,
                 .todo = strlen("${todo_entity}") > 0,
             };
+            dashboard::load_texts(R"json(${english_texts | tojson})json");
+            dashboard::load_texts(R"json(${texts | tojson})json");

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <string>
 #include <vector>
@@ -101,6 +102,30 @@ inline std::string format_number(float value, int decimals, char separator) {
   std::string result = text;
   if (result.find_first_of("123456789") == std::string::npos && result[0] == '-') result.erase(0, 1);  // "-0.0"
   std::replace(result.begin(), result.end(), '.', separator);
+  return result;
+}
+
+// "30min" as in the settings becomes "30 min"
+inline std::string with_space(const std::string &interval) {
+  const size_t unit = interval.find_first_not_of("0123456789.");
+  if (unit == std::string::npos || unit == 0 || interval[unit] == ' ') return interval;
+  return interval.substr(0, unit) + " " + interval.substr(unit);
+}
+
+// Replaces {name} by its value. Goes through the text once, so that braces in a value stay.
+template<typename Values> std::string fill_in(const std::string &text, const Values &values) {
+  std::string result;
+  for (size_t i = 0; i < text.size();) {
+    const auto value = std::find_if(values.begin(), values.end(), [&](const auto &v) {
+      return text.compare(i, strlen(v.first) + 2, "{" + std::string(v.first) + "}") == 0;
+    });
+    if (value == values.end()) {
+      result += text[i++];
+    } else {
+      result += value->second;
+      i += strlen(value->first) + 2;
+    }
+  }
   return result;
 }
 

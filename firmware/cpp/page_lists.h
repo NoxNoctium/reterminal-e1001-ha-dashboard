@@ -11,19 +11,19 @@ inline void draw_list_title(int x, int x_right, const char *icon, const std::str
 }
 
 inline void draw_no_answer(int x) {
-  text(x, 130, font_text, TextAlign::CENTER_LEFT, tr("No answer.", "Keine Antwort."));
-  text(x, 160, font_small, TextAlign::CENTER_LEFT, tr("Check the entity ID", "Bitte den Entitätsnamen prüfen"));
+  text(x, 130, font_text, TextAlign::CENTER_LEFT, tr("no_answer"));
+  text(x, 160, font_small, TextAlign::CENTER_LEFT, tr("check_entity"));
 }
 
 inline void draw_more(int x, int y, int count) {
-  if (count > 0) text(x, y, font_small, TextAlign::CENTER_LEFT, str_sprintf(tr("and %d more", "und %d weitere"), count));
+  if (count > 0) text(x, y, font_small, TextAlign::CENTER_LEFT, tr("more_entries", {{"count", to_string(count)}}));
 }
 
 inline void draw_events(int x_right) {
-  draw_list_title(LEFT, x_right, ICON_CALENDAR, tr("Appointments", "Termine"));
+  draw_list_title(LEFT, x_right, ICON_CALENDAR, tr("appointments"));
   if (!events) return draw_no_answer(LEFT);
   if (events->empty()) {
-    text(LEFT, 130, font_text, TextAlign::CENTER_LEFT, tr("Nothing in the next 7 days", "Nichts in den nächsten 7 Tagen"));
+    text(LEFT, 130, font_text, TextAlign::CENTER_LEFT, tr("no_appointments"));
     return;
   }
 
@@ -38,15 +38,17 @@ inline void draw_events(int x_right) {
       dotted_row(LEFT, x_right, y);
       const tm date = time_fields(today + day * 86400);
       text(LEFT, y + 19, font_bold_small, TextAlign::CENTER_LEFT,
-           day == 0 ? tr("Today", "Heute") : day == 1 ? tr("Tomorrow", "Morgen") : weekday(date.tm_wday));
-      text(x_right, y + 19, font_small, TextAlign::CENTER_RIGHT, str_sprintf("%d.%d.", date.tm_mday, date.tm_mon + 1));
+           day == 0 ? tr("today") : day == 1 ? tr("tomorrow") : weekday(date.tm_wday));
+      text(x_right, y + 19, font_small, TextAlign::CENTER_RIGHT, tr("date_short", {{"day", to_string(date.tm_mday)},
+                          {"month", to_string(date.tm_mon + 1)},
+                          {"month_name", tr("months_" + to_string(date.tm_mon))}}));
       y += 34;
       last_day = day;
     }
     const tm start = time_fields(event.start);
     const bool all_day = event.all_day || days_between(today, event.start) < 0;
     text(LEFT, y + 13, font_small, TextAlign::CENTER_LEFT,
-         all_day ? tr("all day", "ganztags") : clock_time(start.tm_hour, start.tm_min));
+         all_day ? tr("all_day") : clock_time(start.tm_hour, start.tm_min));
     text(LEFT + 90, y + 13, font_bold, TextAlign::CENTER_LEFT, fit(event.title, font_bold, x_right - LEFT - 90));
     y += 32;
     shown++;
@@ -55,10 +57,10 @@ inline void draw_events(int x_right) {
 }
 
 inline void draw_todo(int x) {
-  draw_list_title(x, RIGHT, ICON_LIST, todo ? todo->name : tr("List", "Liste"));
+  draw_list_title(x, RIGHT, ICON_LIST, todo ? todo->name : tr("list"));
   if (!todo) return draw_no_answer(x);
   if (todo->count == 0) {
-    text(x, 130, font_text, TextAlign::CENTER_LEFT, tr("Nothing on the list", "Nichts auf der Liste"));
+    text(x, 130, font_text, TextAlign::CENTER_LEFT, tr("list_empty"));
     return;
   }
 

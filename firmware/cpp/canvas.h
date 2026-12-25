@@ -17,21 +17,13 @@ constexpr const char *ICON_ALERT = "\U000F0026", *ICON_BATTERY = "\U000F0079", *
                      *ICON_CALENDAR = "\U000F00ED", *ICON_PLUG = "\U000F06A5", *ICON_LIST = "\U000F0756",
                      *ICON_WINDOW = "\U000F11DC";
 
-inline const char *tr(const char *en, const char *de) { return settings.german ? de : en; }
-
 // ---------- Words and numbers ----------
 
-inline std::string number(float value, int decimals) {
-  return format_number(value, decimals, settings.german ? ',' : '.');
-}
+inline std::string number(float value, int decimals) { return format_number(value, decimals, tr("decimal_separator")[0]); }
 
 // 0: Sunday, as in time_fields()
-inline const char *weekday(int day) {
-  static const char *const EN[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
-  static const char *const DE[] = {"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"};
-  return settings.german ? DE[day] : EN[day];
-}
-inline std::string weekday_short(int day) { return std::string(weekday(day), settings.german ? 2 : 3); }
+inline std::string weekday(int day) { return tr("weekdays_" + to_string(day)); }
+inline std::string weekday_short(int day) { return tr("weekdays_short_" + to_string(day)); }
 
 inline std::string clock_time(int hour, int minute) { return str_sprintf("%02d:%02d", hour, minute); }
 
@@ -71,36 +63,36 @@ inline void rounded_box(int x, int y, int width, int height, int radius) {
 // ---------- Weather ----------
 
 struct Condition {
-  const char *key, *icon, *en, *de;
+  const char *key, *icon;
   bool wet;  // no ventilation tip
 };
 
 inline const Condition &condition(const std::string &key) {
   static const Condition CONDITIONS[] = {
-      {"clear-night", "\U000F0594", "Clear", "Klar"},
-      {"cloudy", "\U000F0590", "Cloudy", "Bewölkt"},
-      {"exceptional", "\U000F0F2F", "Severe weather", "Unwetter"},
-      {"fog", "\U000F0591", "Fog", "Nebel"},
-      {"hail", "\U000F0592", "Hail", "Hagel", true},
-      {"lightning", "\U000F0593", "Thunderstorm", "Gewitter", true},
-      {"lightning-rainy", "\U000F067E", "Thunderstorm, rain", "Gewitter, Regen", true},
-      {"partlycloudy", "\U000F0595", "Partly cloudy", "Teils bewölkt"},
-      {"pouring", "\U000F0596", "Heavy rain", "Starkregen", true},
-      {"rainy", "\U000F0597", "Rain", "Regen", true},
-      {"snowy", "\U000F0598", "Snow", "Schnee", true},
-      {"snowy-rainy", "\U000F067F", "Sleet", "Schneeregen", true},
-      {"sunny", "\U000F0599", "Sunny", "Sonnig"},
-      {"windy", "\U000F059D", "Windy", "Windig"},
-      {"windy-variant", "\U000F059E", "Windy, cloudy", "Windig, bewölkt"},
+      {"clear-night", "\U000F0594"},
+      {"cloudy", "\U000F0590"},
+      {"exceptional", "\U000F0F2F"},
+      {"fog", "\U000F0591"},
+      {"hail", "\U000F0592", true},
+      {"lightning", "\U000F0593", true},
+      {"lightning-rainy", "\U000F067E", true},
+      {"partlycloudy", "\U000F0595"},
+      {"pouring", "\U000F0596", true},
+      {"rainy", "\U000F0597", true},
+      {"snowy", "\U000F0598", true},
+      {"snowy-rainy", "\U000F067F", true},
+      {"sunny", "\U000F0599"},
+      {"windy", "\U000F059D"},
+      {"windy-variant", "\U000F059E"},
   };
-  static const Condition UNKNOWN = {"", ICON_ALERT, "No weather data", "Keine Wetterdaten"};
+  static const Condition UNKNOWN = {"unknown", ICON_ALERT};
   for (const auto &condition : CONDITIONS)
     if (key == condition.key) return condition;
   return UNKNOWN;
 }
 
 inline void draw_missing_forecast(int x, int y) {
-  text(x, y, font_text, TextAlign::CENTER, tr("No forecast received", "Keine Vorhersage erhalten"));
+  text(x, y, font_text, TextAlign::CENTER, tr("no_forecast"));
 }
 
 }  // namespace dashboard

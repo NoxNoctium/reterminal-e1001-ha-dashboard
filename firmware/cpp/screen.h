@@ -15,40 +15,37 @@ inline void draw_empty_battery() {
   screen->filled_rectangle(CENTER - 138, 72, 276, 126, WHITE);
   screen->filled_rectangle(CENTER + 150, 105, 20, 60, BLACK);
   screen->filled_rectangle(CENTER - 126, 84, 14, 102, BLACK);
-  text(CENTER, 278, font_notice, TextAlign::CENTER, tr("Battery empty", "Akku leer"));
-  text(CENTER, 354, font_notice_small, TextAlign::CENTER, tr("Please charge", "Bitte aufladen"));
+  text(CENTER, 278, font_notice, TextAlign::CENTER, tr("battery_empty"));
+  text(CENTER, 354, font_notice_small, TextAlign::CENTER, tr("please_charge"));
   text(CENTER, 420, font_text, TextAlign::CENTER,
-       tr("To update, connect USB and press the green button", "Zum Aktualisieren USB anschließen und grüne Taste drücken"));
+       tr("how_to_charge"));
 }
 
-inline void draw_notice(const char *title, const char *hint) {
+inline void draw_notice(const std::string &title, const std::string &hint) {
   text(CENTER, 130, icon_huge, TextAlign::TOP_CENTER, ICON_ALERT);
   text(CENTER, 290, font_title, TextAlign::TOP_CENTER, title);
   text(CENTER, 334, font_text, TextAlign::TOP_CENTER, hint);
 }
 
 inline void draw_no_connection() {
-  draw_notice(tr("No connection to Home Assistant", "Keine Verbindung zu Home Assistant"), "");
+  draw_notice(tr("no_connection"), "");
 }
 
 inline void draw_silence() {
-  draw_notice(tr("Home Assistant does not answer", "Home Assistant antwortet nicht"),
-              tr("Allow actions in the ESPHome options of this device", "In den ESPHome-Optionen dieses Geräts Aktionen erlauben"));
+  draw_notice(tr("silence"),
+              tr("allow_actions"));
 }
 
 // Date, last update, power supply
 inline void draw_header() {
-  static const char *const EN[] = {"January", "February", "March",     "April",   "May",      "June",
-                                   "July",    "August",   "September", "October", "November", "December"};
-  static const char *const DE[] = {"Januar", "Februar", "März",      "April",   "Mai",      "Juni",
-                                   "Juli",   "August",  "September", "Oktober", "November", "Dezember"};
   const ESPTime time = now();
   text(LEFT, 22, font_title, TextAlign::CENTER_LEFT,
-       str_sprintf(tr("%s, %d %s", "%s, %d. %s"), weekday(time.day_of_week - 1), time.day_of_month,
-                   tr(EN[time.month - 1], DE[time.month - 1])));
+       tr("date_long", {{"weekday", weekday(time.day_of_week - 1)},
+                        {"day", to_string(time.day_of_month)},
+                        {"month_name", tr("months_" + to_string(time.month - 1))}}));
 
   const ESPTime updated = ESPTime::from_epoch_local(updated_at);
-  std::string line = tr("Updated ", "Stand ") + clock_time(updated.hour, updated.minute) + tr("", " Uhr");
+  std::string line = tr("updated", {{"time", clock_time(updated.hour, updated.minute)}});
   if (on_mains) {
     text(RIGHT, 22, icon_small, TextAlign::CENTER_RIGHT, ICON_PLUG);
     text(RIGHT - 36, 22, font_small, TextAlign::CENTER_RIGHT, line);
@@ -61,9 +58,10 @@ inline void draw_header() {
       const ESPTime later = ESPTime::from_epoch_local(time.timestamp + seconds);
       return clock_time(later.hour, later.minute);
     };
-    if (awake_until) line += tr(", awake until ", ", wach bis ") + in_seconds((*awake_until - millis() + second - 1) / second);
-    else if (night_minutes() > 0) line += tr(", next ", ", nächster ") + in_seconds(night_minutes() * 60);
-    else line += std::string(tr(", every ", ", alle ")) + settings.refresh_battery;
+    line += ", ";
+    if (awake_until) line += tr("awake_until", {{"time", in_seconds((*awake_until - millis() + second - 1) / second)}});
+    else if (night_minutes() > 0) line += tr("refresh_next", {{"time", in_seconds(night_minutes() * 60)}});
+    else line += tr("refresh_every", {{"interval", with_space(settings.refresh_battery)}});
     text(RIGHT - 86, 22, font_small, TextAlign::CENTER_RIGHT, line);
   }
   screen->filled_rectangle(LEFT, 44, RIGHT - LEFT, 2, BLACK);

@@ -9,19 +9,19 @@ namespace dashboard {
 
 inline void draw_weather_now() {
   const Condition &current = condition(weather.condition);
-  const std::string temperature = number(weather.temperature, 1) + "°", name = tr(current.en, current.de);
+  const std::string temperature = number(weather.temperature, 1) + "°", name = tr(std::string("condition_") + current.key);
   text(LEFT + 60, 112, icon_huge, TextAlign::CENTER, current.icon);
   text(LEFT + 132, 96, text_width(temperature, font_huge) > 184 ? font_value : font_huge, TextAlign::CENTER_LEFT, temperature);
   text(LEFT + 134, 152, text_width(name, font_title) > 184 ? font_bold_small : font_title, TextAlign::CENTER_LEFT, name);
 
-  auto field = [](int x, const char *label, const std::string &value) {
+  auto field = [](int x, const std::string &label, const std::string &value) {
     text(x, 188, font_small, TextAlign::CENTER_LEFT, label);
     text(x, 212, font_bold, TextAlign::CENTER_LEFT, value);
   };
-  field(LEFT, tr("Humidity", "Feuchte"), number(weather.humidity, 0) + " %");
-  field(116, "Wind", number(weather.wind, 0) + " km/h");
-  field(220, tr("Pressure", "Luftdruck"), number(weather.pressure, 0) + " hPa");
-  field(346, tr("UV index", "UV-Index"), number(weather.uv, 0));
+  field(LEFT, tr("humidity"), number(weather.humidity, 0) + " %");
+  field(116, tr("wind"), number(weather.wind, 0) + " km/h");
+  field(220, tr("pressure"), number(weather.pressure, 0) + " hPa");
+  field(346, tr("uv_index"), number(weather.uv, 0));
   dotted_row(LEFT, 436, 236);
 }
 
@@ -58,12 +58,12 @@ inline void draw_moon() {
   }
 
   const Moon phase = moon_phase(angle);
-  text(moon_x, 69, font_tiny, TextAlign::CENTER, tr("Moon", "Mond"), WHITE);
+  text(moon_x, 69, font_tiny, TextAlign::CENTER, tr("moon"), WHITE);
   text(moon_x, 149, font_tiny, TextAlign::CENTER,
-       phase == Moon::FULL     ? tr("full", "voll")
-       : phase == Moon::NEW    ? tr("new", "neu")
-       : phase == Moon::WAXING ? tr("waxing", "zunehmend")
-                               : tr("waning", "abnehmend"),
+       phase == Moon::FULL     ? tr("moon_full")
+       : phase == Moon::NEW    ? tr("moon_new")
+       : phase == Moon::WAXING ? tr("moon_waxing")
+                               : tr("moon_waning"),
        WHITE);
 }
 
@@ -82,19 +82,17 @@ inline std::vector<std::string> black_bars() {
     std::string bar = worst.name;
     if (worst.end != 0) {
       const tm end = time_fields(worst.end);
-      bar += tr(" until ", " bis ");
-      if (days_between(local_time(), worst.end) != 0) bar += weekday_short(end.tm_wday) + " ";
-      bar += clock_time(end.tm_hour, end.tm_min) + tr("", " Uhr");
+      bar = tr(days_between(local_time(), worst.end) == 0 ? "warning_until" : "warning_until_day",
+               {{"name", worst.name}, {"weekday", weekday_short(end.tm_wday)}, {"time", clock_time(end.tm_hour, end.tm_min)}});
     }
     if (status->warnings.size() > 1)
-      bar += str_sprintf(tr(" (+%d more)", " (+%d weitere)"), (int) status->warnings.size() - 1);
+      bar += " " + tr("warnings_more", {{"count", to_string(status->warnings.size() - 1)}});
     bars.push_back(bar);
   }
   if (status && !status->offline.empty()) {
     const int count = status->offline.size();
-    bars.push_back((count == 1 ? tr("1 device offline: ", "1 Gerät offline: ")
-                               : str_sprintf(tr("%d devices offline: ", "%d Geräte offline: "), count)) +
-                   join(status->offline));
+    bars.push_back(tr(count == 1 ? "offline_one" : "offline_other",
+                      {{"count", to_string(count)}, {"names", join(status->offline)}}));
   }
   return bars;
 }
@@ -127,8 +125,8 @@ inline std::optional<Note> ventilation_note() {
     if (effect == Airing::DRIES) dried.push_back(room.name);
     if (effect == Airing::COOLS) cooled.push_back(room.name);
   }
-  if (!dried.empty()) return Note{ICON_WINDOW, tr("Airing recommended", "Lüften empfohlen"), join(dried)};
-  if (!cooled.empty()) return Note{ICON_WINDOW, tr("Airing recommended (cools)", "Lüften empfohlen (kühlt)"), join(cooled)};
+  if (!dried.empty()) return Note{ICON_WINDOW, tr("ventilate"), join(dried)};
+  if (!cooled.empty()) return Note{ICON_WINDOW, tr("ventilate_to_cool"), join(cooled)};
   return {};
 }
 
@@ -138,8 +136,7 @@ inline std::optional<Note> battery_note() {
   for (const Battery &battery : status->batteries)
     devices.push_back(battery.level < 0 ? battery.name : battery.name + str_sprintf(" %d %%", battery.level));
   return Note{ICON_BATTERY_ALERT,
-              devices.size() == 1 ? tr("Weak battery", "Batterie schwach")
-                                  : str_sprintf(tr("%d weak batteries", "%d schwache Batterien"), (int) devices.size()),
+              tr(devices.size() == 1 ? "battery_weak_one" : "battery_weak_other", {{"count", to_string(devices.size())}}),
               join(devices)};
 }
 
@@ -170,11 +167,11 @@ inline void draw_notes(int bars) {
 
 inline std::string age_text(const Room &room) {
   const int minutes = age(room);
-  if (minutes < 0) return tr("unknown", "unbekannt");
-  if (minutes == 0) return tr("<1 min ago", "vor <1 min");
-  if (minutes < 120) return str_sprintf(tr("%d min ago", "vor %d min"), minutes);
-  if (minutes < 48 * 60) return str_sprintf(tr("%d h ago", "vor %d h"), minutes / 60);
-  return str_sprintf(tr("%d days ago", "vor %d Tagen"), minutes / 1440);
+  if (minutes < 0) return tr("age_unknown");
+  if (minutes == 0) return tr("age_now");
+  if (minutes < 120) return tr("age_minutes", {{"count", to_string(minutes)}});
+  if (minutes < 48 * 60) return tr("age_hours", {{"count", to_string(minutes / 60)}});
+  return tr("age_days", {{"count", to_string(minutes / 1440)}});
 }
 
 inline void draw_large_room(const Room &room, int x, int y) {
@@ -182,7 +179,7 @@ inline void draw_large_room(const Room &room, int x, int y) {
   text(RIGHT, y + 26, font_small, TextAlign::CENTER_RIGHT, age_text(room));
   if (has_failed(room)) {
     text(x + 34, y + 84, icon_medium, TextAlign::CENTER, ICON_ALERT);
-    text(x + 82, y + 84, font_text, TextAlign::CENTER_LEFT, tr("No signal", "Kein Signal"));
+    text(x + 82, y + 84, font_text, TextAlign::CENTER_LEFT, tr("no_signal"));
   } else {
     text(x, y + 82, font_value, TextAlign::CENTER_LEFT, number(room.temperature, 1) + "°");
     text(RIGHT, y + 84, font_title, TextAlign::CENTER_RIGHT, number(room.humidity, 0) + " %");

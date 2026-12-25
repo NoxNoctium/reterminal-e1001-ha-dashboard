@@ -12,7 +12,7 @@ inline void draw_five_days() {
     const Day &day = (*days)[i];
     const int column = 84, x = LEFT + column * i + column / 2;
     text(x, 262, font_bold, TextAlign::CENTER,
-         days_between(today, day.date) == 0 ? tr("Today", "Heute") : weekday_short(time_fields(day.date).tm_wday));
+         days_between(today, day.date) == 0 ? tr("today") : weekday_short(time_fields(day.date).tm_wday));
     text(x, 312, icon_medium, TextAlign::CENTER, condition(day.condition).icon);
     text(x - 2, 364, font_bold, TextAlign::CENTER_RIGHT, number(day.high, 0) + "°");
     text(x + 3, 364, font_small, TextAlign::CENTER_LEFT, number(day.low, 0) + "°");
@@ -29,8 +29,8 @@ inline void draw_ten_days() {
     const int column = (RIGHT - LEFT) / 5, x = LEFT + column * (i % 5) + column / 2, y = 54 + 212 * (i / 5);
     text(x, y + 18, font_title, TextAlign::CENTER,
          days_between(today, day.date) == 0
-             ? tr("Today", "Heute")
-             : weekday_short(date.tm_wday) + str_sprintf(tr(" %d", " %d."), date.tm_mday));
+             ? tr("today")
+             : tr("weekday_and_day", {{"weekday", weekday_short(date.tm_wday)}, {"day", to_string(date.tm_mday)}}));
     text(x, y + 82, icon_day, TextAlign::CENTER, condition(day.condition).icon);
     text(x - 5, y + 148, font_title, TextAlign::CENTER_RIGHT, number(day.high, 0) + "°");
     text(x + 5, y + 148, font_text, TextAlign::CENTER_LEFT, number(day.low, 0) + "°");

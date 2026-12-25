@@ -3,12 +3,11 @@
 
 #include <optional>
 
-#include "logic.h"
+#include "translations.h"
 
 namespace dashboard {
 
 struct Settings {  // from dashboard.yaml, see settings.yaml
-  bool german;
   int stale_after_hours, night_from, night_until, battery_empty_at;
   const char *refresh_battery;  // for the header
   bool calendar, todo;          // configured at all

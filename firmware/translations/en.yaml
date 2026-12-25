@@ -1,0 +1,94 @@
+# All texts on the screen in English. This file is the reference: every other language has the same keys, and a missing one
+# falls back to the text here. How to add a language: docs/translations.md
+#
+# {words in braces} are replaced and must stay as they are. The order in the sentence is free.
+
+decimal_separator: "."
+weekdays: [Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday]
+weekdays_short: [Sun, Mon, Tue, Wed, Thu, Fri, Sat]
+months: [January, February, March, April, May, June, July, August, September, October, November, December]
+today: Today
+tomorrow: Tomorrow
+date_long: "{weekday}, {day} {month_name}"
+date_short: "{day} {month_name}"             # {month} is the number of the month
+weekday_and_day: "{weekday} {day}"           # Sat 26
+
+# Header
+updated: Updated {time}
+refresh_every: every {interval}
+refresh_next: next {time}
+awake_until: awake until {time}
+
+# Weather. The names after condition_ come from Home Assistant.
+humidity: Humidity
+wind: Wind
+pressure: Pressure
+uv_index: UV index
+condition_clear-night: Clear
+condition_cloudy: Cloudy
+condition_exceptional: Severe weather
+condition_fog: Fog
+condition_hail: Hail
+condition_lightning: Thunderstorm
+condition_lightning-rainy: Thunderstorm, rain
+condition_partlycloudy: Partly cloudy
+condition_pouring: Heavy rain
+condition_rainy: Rain
+condition_snowy: Snow
+condition_snowy-rainy: Sleet
+condition_sunny: Sunny
+condition_windy: Windy
+condition_windy-variant: Windy, cloudy
+condition_unknown: No weather data
+no_forecast: No forecast received
+no_precipitation: No precipitation in the next 24 hours
+precipitation_total: Precipitation, total {amount} mm
+
+# Moon
+moon: Moon
+moon_new: new
+moon_waxing: waxing
+moon_full: full
+moon_waning: waning
+
+# Rooms
+age_unknown: unknown
+age_now: <1 min ago
+age_minutes: "{count} min ago"
+age_hours: "{count} h ago"
+age_days: "{count} days ago"
+no_signal: No signal
+last_24_hours: 24 hours
+last_7_days: 7 days
+lowest: min
+highest: max
+no_history: No history available
+
+# Notes and warnings. {name} of a weather warning comes from Home Assistant, in its language.
+ventilate: Ventilation recommended
+ventilate_to_cool: Ventilation recommended (cools)
+battery_weak_one: Weak battery
+battery_weak_other: "{count} weak batteries"
+offline_one: "1 device offline: {names}"
+offline_other: "{count} devices offline: {names}"
+warning_until: "{name} until {time}"
+warning_until_day: "{name} until {weekday} {time}"
+warnings_more: "(+{count} more)"
+
+# Appointments and list
+appointments: Appointments
+no_appointments: Nothing in the next 7 days
+all_day: all day
+list: List
+list_empty: Nothing on the list
+more_entries: and {count} more
+no_answer: No answer.
+check_entity: Check the entity ID
+
+# Notices for the whole screen
+battery_empty: Battery empty
+please_charge: Please charge
+how_to_charge: To update, connect USB and press the green button
+no_connection: No connection to Home Assistant
+silence: Home Assistant does not answer
+allow_actions: Allow actions in the ESPHome options of this device

@@ -1,0 +1,91 @@
+# Alle Texte auf dem Bildschirm auf Deutsch. Erklärung zu den Texten: en.yaml
+
+decimal_separator: ","
+weekdays: [Sonntag, Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag]
+weekdays_short: [So, Mo, Di, Mi, Do, Fr, Sa]
+months: [Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember]
+today: Heute
+tomorrow: Morgen
+date_long: "{weekday}, {day}. {month_name}"
+date_short: "{day}.{month}."
+weekday_and_day: "{weekday} {day}."
+
+# Kopfzeile
+updated: Stand {time} Uhr
+refresh_every: alle {interval}
+refresh_next: nächster {time}
+awake_until: wach bis {time}
+
+# Wetter
+humidity: Feuchte
+wind: Wind
+pressure: Luftdruck
+uv_index: UV-Index
+condition_clear-night: Klar
+condition_cloudy: Bewölkt
+condition_exceptional: Unwetter
+condition_fog: Nebel
+condition_hail: Hagel
+condition_lightning: Gewitter
+condition_lightning-rainy: Gewitter, Regen
+condition_partlycloudy: Teils bewölkt
+condition_pouring: Starkregen
+condition_rainy: Regen
+condition_snowy: Schnee
+condition_snowy-rainy: Schneeregen
+condition_sunny: Sonnig
+condition_windy: Windig
+condition_windy-variant: Windig, bewölkt
+condition_unknown: Keine Wetterdaten
+no_forecast: Keine Vorhersage erhalten
+no_precipitation: Kein Niederschlag in den nächsten 24 Stunden
+precipitation_total: Niederschlag, gesamt {amount} mm
+
+# Mond
+moon: Mond
+moon_new: neu
+moon_waxing: zunehmend
+moon_full: voll
+moon_waning: abnehmend
+
+# Räume
+age_unknown: unbekannt
+age_now: vor <1 min
+age_minutes: vor {count} min
+age_hours: vor {count} h
+age_days: vor {count} Tagen
+no_signal: Kein Signal
+last_24_hours: 24 Stunden
+last_7_days: 7 Tage
+lowest: min
+highest: max
+no_history: Kein Verlauf vorhanden
+
+# Hinweise und Warnungen
+ventilate: Lüften empfohlen
+ventilate_to_cool: Lüften empfohlen (kühlt)
+battery_weak_one: Batterie schwach
+battery_weak_other: "{count} schwache Batterien"
+offline_one: "1 Gerät offline: {names}"
+offline_other: "{count} Geräte offline: {names}"
+warning_until: "{name} bis {time} Uhr"
+warning_until_day: "{name} bis {weekday} {time} Uhr"
+warnings_more: "(+{count} weitere)"
+
+# Termine und Liste
+appointments: Termine
+no_appointments: Nichts in den nächsten 7 Tagen
+all_day: ganztags
+list: Liste
+list_empty: Nichts auf der Liste
+more_entries: und {count} weitere
+no_answer: Keine Antwort.
+check_entity: Bitte den Entitätsnamen prüfen
+
+# Hinweise über den ganzen Bildschirm
+battery_empty: Akku leer
+please_charge: Bitte aufladen
+how_to_charge: Zum Aktualisieren USB anschließen und grüne Taste drücken
+no_connection: Keine Verbindung zu Home Assistant
+silence: Home Assistant antwortet nicht
+allow_actions: In den ESPHome-Optionen dieses Geräts Aktionen erlauben
