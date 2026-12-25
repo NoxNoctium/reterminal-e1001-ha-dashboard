@@ -10,14 +10,16 @@ For the larger reTerminal E1003 with touch screen, see
 
 | Dashboard | Next 24 hours |
 |---|---|
-| ![Dashboard with ventilation tip and offline notice](docs/dashboard.png) | ![Temperature and precipitation by the hour](docs/hourly.png) |
+| ![Dashboard with ventilation tip and weak battery](docs/dashboard.png) | ![Temperature and precipitation by the hour](docs/hourly.png) |
 | **Ten-day forecast** | **Room history** |
 | ![Forecast for ten days](docs/forecast.png) | ![Temperature history of one room for 24 hours and 7 days](docs/history.png) |
+| **Appointments and list** | |
+| ![Calendar for seven days next to a shopping list](docs/lists.png) | |
 
 *German screen, rendered on a computer with sample data.*
 
-> **Status:** runs on an E1001 with hardware v1.2 and ESPHome 2026.12.2. Waking up with the buttons and battery life have not
-> been confirmed yet.
+> **Status:** runs on an E1001 with hardware v1.2 and ESPHome 2026.12.2. Waking up with the buttons, battery life
+> and the buzzer have not been confirmed yet.
 
 ## Features
 
@@ -29,12 +31,14 @@ For the larger reTerminal E1003 with touch screen, see
 - Severe weather warnings of the German weather service (DWD)
 - Ventilation tip: which rooms benefit from outside air right now
 - Humidity, wind, air pressure, UV index and the current moon phase
-- Notice when important devices are offline
+- Appointments of the next seven days and a to-do or shopping list from Home Assistant
+- Notice when Zigbee devices have a weak battery or important devices are offline
+- Optional sound for severe weather
 - Adapts to the power supply:
 
 | | USB power | Battery |
 |---|---|---|
-| Refresh | every 5 minutes | every 30 minutes, deep sleep in between |
+| Refresh | every 5 minutes | every 30 minutes, deep sleep in between. Less often at night, see [Night mode](#night-mode) |
 | Buttons | react at once | wake the device and open their page |
 | Header | time of the last update | time of the last update, interval and battery level |
 
@@ -44,9 +48,11 @@ If Home Assistant cannot be reached, the last picture stays on the screen. Its h
 
 | Button | Effect |
 |---|---|
-| Left, right | go through the pages: dashboard, next 24 hours, ten-day forecast, history of each room |
+| Left, right | go through the pages: dashboard, next 24 hours, ten-day forecast, history of each room, appointments and list |
 | Green | refresh and back to the dashboard |
 | Green, held for three seconds | on battery: stay awake for 30 minutes, for logs and updates over Wi-Fi. Again: stop |
+
+The pages form a circle, so the left button goes straight from the dashboard to appointments and list.
 
 One minute after the last button, the screen returns to the dashboard. On battery, the device then goes to sleep.
 
@@ -87,6 +93,9 @@ Set these under `substitutions` in your own configuration. You only need the one
 | `stale_after_hours` | `"6"` | hours of silence before the warning symbol appears |
 | `refresh_mains` | `5min` | refresh interval on USB power |
 | `refresh_battery` | `30min` | refresh interval on battery |
+| `night_from`, `night_until` | `"23"`, `"5"` | hours of the [night mode](#night-mode) |
+| `calendar_entity` | empty | `calendar` entity, see [Appointments and list](#appointments-and-list) |
+| `todo_entity` | empty | `todo` entity, for example a shopping list |
 | `battery_empty_at` | `"5"` | percent at which the screen only asks to charge the battery |
 | `offline_label` | `reterminal` | Home Assistant label of the devices to watch |
 | `power_supply` | `auto` | `auto` detects USB power, `usb` or `battery` set it by hand |
@@ -110,6 +119,16 @@ other sensors, give the full entity IDs:
           last_seen: sensor.attic_last_seen   # optional, a timestamp sensor
 ```
 
+### Appointments and list
+
+Set `calendar_entity`, `todo_entity` or both to get a page with the appointments of the next seven days and the open items of a
+list. Without them, the page does not exist. Emojis are left out, as the font does not have them.
+
+### Weak batteries
+
+The dashboard names Zigbee devices whose battery is at 15 % or less, or that report a low battery. This needs no setup and
+covers Zigbee2MQTT (all devices of the MQTT integration) and ZHA.
+
 ### Offline devices
 
 Tell Home Assistant which devices matter by giving them a label:
@@ -117,9 +136,10 @@ Tell Home Assistant which devices matter by giving them a label:
 1. Under *Settings > Areas, labels & zones > Labels*, create the label `reterminal`.
 2. Open a device under *Settings > Devices & services > Devices*, edit it and add the label. Repeat this for each device.
 
-The screen shows a black bar with the names of all labelled devices that are offline. No new installation is needed when you
+The screen shows a black bar with the names of all labelled devices that are offline. Devices without a battery sensor are
+left out: they run on mains power and may simply be unplugged. No new installation is needed when you
 change the labels. A device counts as offline when Home Assistant reports all of its entities as *unavailable*. You can also
-label single entities.
+label single entities. An entity that belongs to no device is always watched.
 
 For Zigbee2MQTT devices, turn on `availability` in the Zigbee2MQTT settings. Home Assistant does not notice otherwise that
 they are gone.
@@ -129,6 +149,10 @@ they are gone.
 For Germany, add the integration *Deutscher Wetterdienst (DWD) Weather Warnings* to Home Assistant and set `warning_entity` to
 its sensor for the current warning level. A black bar then shows the most severe warning, when it ends and how many more there
 are. It shows every current warning from level 1, for example frost.
+
+The built-in buzzer can sound when a warning of level 3 or 4 (severe weather) appears. This is off by default. On the device page
+in Home Assistant, press *Test warning sound* to hear it and turn on *Warning sound* if you like it. It sounds once and stays
+quiet during the hours of the night mode. On battery it can come up to 30 minutes late, because the device sleeps.
 
 ### Ventilation tip
 
@@ -144,8 +168,25 @@ Mark the outdoor thermometer with `outdoor: true`:
 | Airing recommended (cools) | it is at least 25 °C inside, at least 2 °C cooler outside, and the outside dew point is not higher |
 
 The dew point tells how much water the air really holds, so the tip is also right when cold outside air has a high relative
-humidity. There is no tip while the weather entity reports rain, snow, hail or a thunderstorm. Turn it off with the switch *Ventilation tip* on the device page in Home Assistant; it takes effect with the next
-refresh. The tip gives way when both black bars are visible.
+humidity. There is no tip while the weather entity reports rain, snow, hail or a thunderstorm. Turn it off with the switch
+*Ventilation tip* on the device page in Home Assistant; it takes effect with the next refresh.
+
+The tip and the note about weak batteries share the space at the bottom left. Next to one black bar there is only room for one of
+them, and the tip goes first. With two bars there is none.
+
+### Night mode
+
+On battery, the device can refresh less often between 23:00 and 5:00. Choose *Night mode* on its page in Home Assistant:
+
+| Option | Refresh at night | Refreshes per day |
+|---|---|---|
+| Off | every 30 minutes | 48 |
+| Hourly (default) | every hour | 42 |
+| Pause | none until 5:00 | 37 |
+
+The header then shows the time of the next update. The buttons still work at night. On USB power, the night mode does nothing.
+
+The device only accepts new settings while it is awake: connect USB, or hold the green button for three seconds first.
 
 ### Room history
 
@@ -216,7 +257,8 @@ ota:
 | Temperature and humidity sensor (SHT4x) | a room, see [Built-in sensor](#built-in-sensor) |
 | 2000 mAh battery, charger | battery level, detecting USB power |
 | Wi-Fi | Home Assistant, updates |
-| Buzzer, green LED, microphone, Bluetooth | not used |
+| Buzzer | optional sound for severe weather |
+| Green LED, microphone, Bluetooth | not used |
 | microSD slot | switched off, because an inserted card [garbles the picture](https://github.com/esphome/esphome/issues/23367) otherwise |
 | Clock chip (PCF8563, needs a CR1220 coin cell) | not used, the time comes from Home Assistant |
 | Expansion header (3.3 V, I²C, UART, GPIO2, GPIO46) | not used, free for more sensors |
@@ -224,7 +266,10 @@ ota:
 ## Good to know
 
 - **Landscape only:** the stand and the wall mount of the E1001 only fit landscape.
-- **Battery life:** estimated at one and a half to two and a half months with 30-minute refreshes, not measured.
+- **Battery life:** estimated at one and a half to four months, not measured. Nearly all of it goes into the seconds the device is
+  awake. The sensor *Awake time* in Home Assistant shows how long the previous wake-up took.
+- **After replacing the router** or changing its address range, the device may keep its old network address for up to 12 hours. Slide
+  the power switch off and on to get a new one at once.
 - **Empty battery:** at 5 % the screen shows a large notice instead of the dashboard. The limit is not lower because the voltage
   can collapse when Wi-Fi starts, before the notice is drawn. The dashboard returns with USB power or above 15 %.
 - **Plugging in USB** does not wake the device. It notices USB power at the next refresh or when you press a button.

@@ -5,6 +5,8 @@ substitutions:
   language: en                       # en or de
   weather_entity: weather.home       # any weather entity with a daily forecast
   warning_entity: ""                 # Germany: sensor of "DWD Weather Warnings" with the current warning level
+  calendar_entity: ""                # for example calendar.family, empty: no appointments
+  todo_entity: ""                    # for example todo.shopping_list, empty: no list
 
 packages:
   dashboard:

@@ -10,6 +10,10 @@ substitutions:
   stale_after_hours: "6"     # show the warning symbol when a thermometer was silent for longer
   refresh_mains: 5min        # refresh interval on USB power
   refresh_battery: 30min     # deep sleep between two refreshes on battery
+  night_from: "23"           # hours of the night mode, only on battery. Choose the mode on the device page in Home Assistant
+  night_until: "5"
+  calendar_entity: ""        # calendar for the page with appointments and list, empty: none
+  todo_entity: ""            # to-do or shopping list for that page, empty: none
   battery_empty_at: "5"      # percent; at this level the screen only asks to charge the battery
   offline_label: reterminal  # Home Assistant label of the devices to watch, see README.md
   power_supply: auto         # auto, usb or battery. Hardware before v1.2 cannot detect USB power, see README.md
@@ -41,6 +45,12 @@ api:
 
 ota:
   - platform: esphome
+
+wifi:                        # saves battery: no search for the network and no request for an address at each wake-up
+  fast_connect:
+    storage: rtc
+  lease_cache:
+    max_age: 12h
 
 time:
   - platform: homeassistant
@@ -74,8 +84,21 @@ globals:
   # Number of offline devices|their names
   - id: offline_devices
     type: std::string
-  # Number of warnings|name of the most severe one|end, as hour:minute|weekday of the end (0 = Monday), -1: today
+  # Number of warnings|name of the most severe one|end, as hour:minute|weekday of the end (0 = Monday), -1: today|its level
   - id: warning
+    type: std::string
+  - id: severe_warning       # a warning of level 3 or 4 was there at the last refresh
+    type: bool
+    restore_value: true
+    storage: rtc
+  # Number of Zigbee devices with a weak battery|their names and levels
+  - id: weak_batteries
+    type: std::string
+  # Number of events, then one line per event: days from today|weekday (0 = Monday)|day.month.|time, empty: all day|title
+  - id: agenda
+    type: std::string
+  # Number of open items|name of the list, then one line per item
+  - id: todo_list
     type: std::string
   # "minutes ago:temperature;" for each point
   - id: history_day
@@ -90,8 +113,14 @@ globals:
     type: int
   - id: history_request      # number of the latest request, to ignore late answers to earlier ones
     type: int
-  - id: page                 # 0: dashboard, 1: next 24 hours, 2: ten-day forecast, 3 and up: history of a room
+  - id: page                 # 0: dashboard, 1: next 24 hours, 2: ten-day forecast, 3 and up: rooms, then appointments and list
     type: int
+  - id: night_sleep          # minutes to sleep in night mode, 0: normal interval
+    type: int
+  - id: last_awake           # seconds the device was awake before it went to sleep
+    type: float
+    restore_value: true
+    storage: rtc
   - id: awake_until          # millis() at which staying awake ends, 0: off
     type: uint32_t
   - id: last_input           # millis() of the last button, 0 after one minute without input
@@ -141,6 +170,17 @@ sensor:
             - 4.15 -> 100.0
       - clamp: { min_value: 0, max_value: 100 }
 
+  - platform: template
+    id: awake_time           # of the previous wake-up, as Home Assistant could not receive it while going to sleep
+    name: Awake time
+    icon: mdi:timer-outline
+    unit_of_measurement: s
+    device_class: duration
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: never
+
 # ---------- Power supply and buttons ----------
 
 binary_sensor:
@@ -174,6 +214,33 @@ output:
   - platform: gpio
     id: battery_divider
     pin: GPIO21
+  - platform: ledc
+    id: buzzer_pin
+    pin: { number: GPIO45, ignore_strapping_warning: true }
+
+rtttl:
+  id: buzzer
+  output: buzzer_pin
+  gain: 10%                  # duty cycle: 50 % is the loudest
+
+button:
+  - platform: template
+    name: Test warning sound
+    icon: mdi:volume-high
+    entity_category: config
+    on_press:
+      - script.execute: chime
+
+select:
+  - platform: template
+    id: night_mode
+    name: Night mode         # only on battery
+    icon: mdi:weather-night
+    entity_category: config
+    options: ["Off", "Hourly", "Pause"]
+    initial_option: Hourly
+    restore_value: true
+    optimistic: true
 
 switch:
   - platform: template
@@ -182,6 +249,13 @@ switch:
     icon: mdi:window-open-variant
     entity_category: config
     restore_mode: RESTORE_DEFAULT_ON
+    optimistic: true
+  - platform: template
+    id: warning_sound
+    name: Warning sound      # for severe weather, not at night
+    icon: mdi:bullhorn
+    entity_category: config
+    restore_mode: RESTORE_DEFAULT_OFF
     optimistic: true
   # The microSD card shares the display's SPI bus. Unless it is deselected, an inserted card garbles the picture:
   # https://github.com/esphome/esphome/issues/23367
@@ -206,7 +280,8 @@ i2c_device:
 
 # ---------- Refresh cycle ----------
 # Mains:   stay awake, refresh every ${refresh_mains}.
-# Battery: refresh once, stay awake for one minute after the last button, then deep sleep for ${refresh_battery}.
+# Battery: refresh once, stay awake for one minute after the last button, then deep sleep for ${refresh_battery},
+#          at night as long as the night mode says.
 
 interval:
   - interval: ${refresh_mains}
@@ -276,6 +351,21 @@ script:
           }
           id(mains_power).publish_state(id(on_mains));
 
+  - id: chime
+    then:
+      - rtttl.play: "chime:d=4,o=6,b=140:e,c"
+
+  - id: plan_night
+    then:
+      - lambda: |-
+          const auto now = id(ha_time).now();
+          const std::string mode = id(night_mode).current_option();
+          const int length = (${night_until} - ${night_from} + 24) % 24 * 60;
+          const int left = (${night_until} * 60 - now.hour * 60 - now.minute + 1440) % 1440;  // until the night ends
+          id(night_sleep) = 0;
+          if (!now.is_valid() || mode == "Off" || left > length || left < 30) return;
+          id(night_sleep) = mode == "Pause" ? left : std::min(left, 60);
+
   - id: draw
     mode: restart
     then:
@@ -288,11 +378,82 @@ script:
     then:
       - lambda: |-
           id(last_input) = millis();
-          const int pages = 3 + id(rooms).size();
+          const int pages = 3 + id(rooms).size() + (strlen("${calendar_entity}${todo_entity}") > 0);
           id(page) = (id(page) % pages + pages) % pages;
+          id(agenda).clear();
+          id(todo_list).clear();
       - if:
           condition:
-            lambda: return id(page) >= 3;
+            lambda: return id(page) == 3 + (int) id(rooms).size();
+          then:
+            - if:
+                condition:
+                  lambda: return strlen("${calendar_entity}") > 0;
+                then:
+                  - homeassistant.action:
+                      action: calendar.get_events
+                      data:
+                        entity_id: "${calendar_entity}"
+                      data_template:
+                        end_date_time: "{{ (now() + timedelta(days=7)).isoformat() }}"
+                      capture_response: true
+                      response_template: |-
+                        {%- set events = response['${calendar_entity}'].events | sort(attribute='start') -%}
+                        {{ events | count }}|
+                        {% for event in events[:12] -%}
+                        {%- set timed = 'T' in event.start -%}
+                        {%- set start = as_local(as_datetime(event.start)) if timed else strptime(event.start, '%Y-%m-%d') -%}
+                        {%- set begun = start.date() < now().date() -%}
+                        {%- set day = now().date() if begun else start.date() -%}
+                        {{ (day - now().date()).days }}|{{ day.weekday() }}|{{ day.day }}.{{ day.month }}.|{{ start.strftime('%H:%M') if timed and not begun }}|{{ (event.summary or '?') | regex_replace('[^ -ſ€„“”‚‘’–—…]+ ?', '') | trim }}
+                        {% endfor -%}
+                      on_success:
+                        - lambda: |-
+                            auto answer = response["response"];
+                            id(agenda) = answer.is<const char *>() ? answer.as<const char *>() : "";
+                            id(agenda) += "\n";  // Home Assistant strips the last line break
+                      on_error:
+                        - logger.log:
+                            level: WARN
+                            format: "calendar.get_events failed: %s"
+                            args: ["error.c_str()"]
+                        - lambda: id(agenda) = "\n";
+            - if:
+                condition:
+                  lambda: return strlen("${todo_entity}") > 0;
+                then:
+                  - homeassistant.action:
+                      action: todo.get_items
+                      data:
+                        entity_id: "${todo_entity}"
+                        status: needs_action
+                      capture_response: true
+                      response_template: |-
+                        {%- set items = response['${todo_entity}']['items'] -%}
+                        {{ items | count }}|{{ state_attr('${todo_entity}', 'friendly_name') }}
+                        {% for item in items[:9] -%}
+                        {{ (item.summary or '?') | regex_replace('[^ -ſ€„“”‚‘’–—…]+ ?', '') | trim }}
+                        {% endfor -%}
+                      on_success:
+                        - lambda: |-
+                            auto answer = response["response"];
+                            id(todo_list) = answer.is<const char *>() ? answer.as<const char *>() : "";
+                            id(todo_list) += "\n";  // Home Assistant strips the last line break
+                      on_error:
+                        - logger.log:
+                            level: WARN
+                            format: "todo.get_items failed: %s"
+                            args: ["error.c_str()"]
+                        - lambda: id(todo_list) = "\n";
+            - wait_until:
+                condition:
+                  lambda: |-
+                    return (strlen("${calendar_entity}") == 0 || !id(agenda).empty()) &&
+                           (strlen("${todo_entity}") == 0 || !id(todo_list).empty());
+                timeout: 10s
+      - if:
+          condition:
+            lambda: return id(page) >= 3 && id(page) - 3 < (int) id(rooms).size();
           then:
             - lambda: |-
                 id(history_day).clear();
@@ -391,17 +552,20 @@ script:
             - wait_until:
                 condition:
                   lambda: return api::global_api_server->is_connected(true) && id(weather_condition).has_state() && id(ha_time).now().is_valid();
-                timeout: 60s
+                timeout: !lambda "return id(on_mains) ? 60000 : 30000;"  # waiting is what costs the most battery
             - lambda: id(ha_connected) = api::global_api_server->is_connected(true);
             - if:
                 condition:
                   lambda: return id(ha_connected);
                 then:
                   - lambda: |-
+                      if (id(last_awake) > 0) id(awake_time).publish_state(id(last_awake));
+                      id(last_awake) = 0;
                       id(forecast).clear();
                       id(hourly).clear();
                       id(offline_devices).clear();
                       id(warning).clear();
+                      id(weak_batteries).clear();
                       id(pending_answers) = 3;
                   - homeassistant.action:
                       action: weather.get_forecasts
@@ -462,14 +626,17 @@ script:
                         {%- set ns = namespace(names=[]) -%}
                         {%- for device in label_devices('${offline_label}') -%}
                         {%- set values = device_entities(device) | map('states') | list -%}
-                        {%- if values and values | reject('eq', 'unavailable') | list | count == 0 -%}
+                        {%- set battery = device_entities(device) | select('is_state_attr', 'device_class', 'battery') | list -%}
+                        {%- if battery and values | reject('eq', 'unavailable') | list | count == 0 -%}
                         {%- set ns.names = ns.names + [device_name(device) or device] -%}
                         {%- endif -%}
                         {%- endfor -%}
-                        {%- for entity in label_entities('${offline_label}') if is_state(entity, 'unavailable') -%}
+                        {%- for entity in label_entities('${offline_label}') if is_state(entity, 'unavailable') and (device_id(entity) is none
+                            or device_entities(device_id(entity)) | select('is_state_attr', 'device_class', 'battery') | list) -%}
                         {%- set ns.names = ns.names + [state_attr(entity, 'friendly_name') or entity] -%}
                         {%- endfor -%}
                         {{ ns.names | count }}|{{ ns.names | join(', ') }}
+                        {# second line: weather warning #}
                         {%- set entity = '${warning_entity}' -%}
                         {%- set count = state_attr(entity, 'warning_count') | int(0) if entity else 0 -%}
                         {%- set worst = namespace(level=0, name='', end=none) -%}
@@ -481,16 +648,38 @@ script:
                         {%- set worst.end = as_local(as_datetime(state_attr(entity, 'warning_' ~ i ~ '_end'))) -%}
                         {%- endif -%}
                         {%- endfor -%}
-                        {%- if worst.level > 0 %}
-                        {{ count }}|{{ worst.name | title | replace(' Mit ', ' mit ') | replace(' Und ', ' und ') }}|{{ worst.end.strftime('%H:%M') }}|{{ -1 if worst.end.date() == now().date() else worst.end.weekday() }}
+                        {%- if worst.level > 0 -%}
+                        {{ count }}|{{ worst.name | title | replace(' Mit ', ' mit ') | replace(' Und ', ' und ') }}|{{ worst.end.strftime('%H:%M') }}|{{ -1 if worst.end.date() == now().date() else worst.end.weekday() }}|{{ worst.level }}
+                        {%- endif %}
+                        {% set weak = namespace(sensors=[], names=[]) -%}
+                        {%- for entity in (integration_entities('mqtt') + integration_entities('zha')) | select('is_state_attr', 'device_class', 'battery') -%}
+                        {%- set level = states(entity) | float(100) if entity.startswith('sensor.') else 0 if is_state(entity, 'on') else 100 -%}
+                        {%- if level <= 15 -%}
+                        {%- set weak.sensors = weak.sensors + [(level, device_name(entity) or entity, entity.startswith('sensor.'))] -%}
                         {%- endif -%}
+                        {%- endfor -%}
+                        {%- for level, name, known in weak.sensors | sort(attribute='2', reverse=true) if name not in weak.names | map('first') -%}
+                        {%- set weak.names = weak.names + [(name, level, known)] -%}
+                        {%- endfor -%}
+                        {{ weak.names | count }}|
+                        {%- for name, level, known in weak.names | sort(attribute='1') -%}
+                        {{ ', ' if not loop.first }}{{ name }}{{ ' ' ~ level | round | int ~ ' %' if known }}
+                        {%- endfor -%}
                       on_success:
                         - lambda: |-
                             auto answer = response["response"];
                             const std::string lines = answer.is<const char *>() ? answer.as<const char *>() : "";
-                            const size_t second_line = lines.find('\n');
-                            id(offline_devices) = lines.substr(0, second_line);
-                            if (second_line != std::string::npos) id(warning) = lines.substr(second_line + 1);
+                            const size_t second = lines.find('\n');
+                            const size_t third = second == std::string::npos ? second : lines.find('\n', second + 1);
+                            id(offline_devices) = lines.substr(0, second);
+                            if (second != std::string::npos) id(warning) = lines.substr(second + 1, third - second - 1);
+                            if (third != std::string::npos) id(weak_batteries) = lines.substr(third + 1);
+                            // Sounds once when severe weather is announced, and stays quiet at night
+                            const bool severe = atoi(id(warning).c_str() + id(warning).rfind('|') + 1) >= 3;
+                            const int hour = id(ha_time).now().hour, night = (${night_until} - ${night_from} + 24) % 24;
+                            if (severe && !id(severe_warning) && id(warning_sound).state && (hour - ${night_from} + 24) % 24 >= night)
+                              id(chime).execute();
+                            id(severe_warning) = severe;
                             id(pending_answers)--;
                       on_error:
                         - logger.log:
@@ -506,6 +695,7 @@ script:
                       id(actions_blocked) = id(pending_answers) > 0;
                       if (id(actions_blocked)) ESP_LOGW("dashboard", "No answer from Home Assistant. Allow actions for this device, see README.md");
                       id(updated_at) = id(ha_time).now().timestamp;
+                      id(plan_night).execute();
                   - if:
                       condition:
                         lambda: return id(page) == 0;
@@ -535,13 +725,23 @@ script:
                 lambda: return id(last_input) == 0 && id(awake_until) == 0 && !id(refresh).is_running();
             - delay: 1s
             - wait_until:
-                lambda: return !id(draw).is_running() && !id(epaper_display).is_updating();
+                lambda: return !id(draw).is_running() && !id(epaper_display).is_updating() && !id(buzzer).is_playing();
             - script.execute: read_power
+            - script.execute: plan_night
             - if:
                 condition:
                   lambda: return !id(on_mains) && id(last_input) == 0 && id(awake_until) == 0;
                 then:
-                  - deep_sleep.enter: deep_sleep_control
+                  - lambda: id(last_awake) = millis() / 1000.0f;
+                  - if:
+                      condition:
+                        lambda: return id(night_sleep) > 0;
+                      then:
+                        - deep_sleep.enter:
+                            id: deep_sleep_control
+                            sleep_duration: !lambda return id(night_sleep) * 60000;
+                      else:
+                        - deep_sleep.enter: deep_sleep_control
 
 # ---------- Screen ----------
 
@@ -637,6 +837,10 @@ display:
         text(right, 22, id(font_small), TextAlign::CENTER_RIGHT, number(battery, 0) + " %");
         text(right - 52, 22, id(icon_small), TextAlign::CENTER_RIGHT, battery < 15 ? "\U000F0083" : "\U000F0079");
         std::string mode = tr(", every ${refresh_battery}", ", alle ${refresh_battery}");
+        if (id(night_sleep) > 0) {
+          const auto next = ESPTime::from_epoch_local(now.timestamp + id(night_sleep) * 60);
+          mode = str_sprintf(tr(", next %02d:%02d", ", nächster %02d:%02d"), next.hour, next.minute);
+        }
         if (id(awake_until) != 0) {
           const auto end = ESPTime::from_epoch_local(now.timestamp + (int32_t) (id(awake_until) - millis()) / 1000);
           mode = str_sprintf(tr(", awake until %02d:%02d", ", wach bis %02d:%02d"), end.hour, end.minute);
@@ -721,6 +925,77 @@ display:
         };
         chart(left, 388, id(history_day), 1);
         chart(412, right, id(history_week), 7);
+        return;
+      }
+
+      // ----- Appointments of the next seven days and the open items of a list -----
+      if (id(page) >= 3) {
+        const bool calendar = strlen("${calendar_entity}") > 0, todo = strlen("${todo_entity}") > 0;
+        auto lines_of = [](const std::string &data) {
+          std::vector<std::string> lines;
+          for (size_t pos = 0, end; (end = data.find('\n', pos)) != std::string::npos; pos = end + 1) lines.push_back(data.substr(pos, end - pos));
+          return lines;
+        };
+        auto heading = [&](int x, const char *icon, const std::string &title, int x_right) {
+          text(x + 14, 76, id(icon_small), TextAlign::CENTER, icon);
+          text(x + 38, 76, id(font_title), TextAlign::CENTER_LEFT, fit(title, id(font_title), x_right - x - 38));
+        };
+        auto note = [&](int x, int y, bool answered, const char *empty) {
+          text(x, y, id(font_text), TextAlign::CENTER_LEFT, answered ? empty : tr("No answer.", "Keine Antwort."));
+          if (!answered) text(x, y + 30, id(font_small), TextAlign::CENTER_LEFT, tr("Check the entity ID", "Bitte den Entitätsnamen prüfen"));
+        };
+        auto more = [&](int x, int y, int count) {
+          text(x, y, id(font_small), TextAlign::CENTER_LEFT, str_sprintf(tr("and %d more", "und %d weitere"), count));
+        };
+
+        if (calendar) {
+          const int x_right = todo ? 434 : right;
+          const auto lines = lines_of(id(agenda));
+          int count = 0, shown = 0, last_day = -1, y = 102;
+          const bool answered = !lines.empty() && sscanf(lines[0].c_str(), "%d|", &count) == 1;
+          heading(left, "\U000F00ED", tr("Appointments", "Termine"), x_right);
+          for (size_t i = 1; i < lines.size(); i++) {
+            int days, weekday, title = 0;
+            char date[8], time[8] = "";
+            if (sscanf(lines[i].c_str(), "%d|%d|%7[^|]|%n", &days, &weekday, date, &title) != 3 || title == 0) continue;
+            sscanf(lines[i].c_str() + title, "%7[^|]", time);
+            const bool new_day = days != last_day;
+            if (y + (new_day ? 66 : 30) > (shown + 1 < count ? 450 : 476)) break;  // leaves room for "and 3 more"
+            if (new_day) {
+              dotted_row(left, x_right, y);
+              std::string name = days == 0 ? tr("Today", "Heute") : days == 1 ? tr("Tomorrow", "Morgen") : DAYS[german][weekday % 7];
+              text(left, y + 19, id(font_bold_small), TextAlign::CENTER_LEFT, name);
+              text(x_right, y + 19, id(font_small), TextAlign::CENTER_RIGHT, date);
+              y += 34;
+              last_day = days;
+            }
+            text(left, y + 13, id(font_small), TextAlign::CENTER_LEFT, time[0] ? time : tr("all day", "ganztags"));
+            text(left + 90, y + 13, id(font_bold), TextAlign::CENTER_LEFT,
+                 fit(lines[i].substr(lines[i].find('|', title) + 1), id(font_bold), x_right - left - 90));
+            y += 32;
+            shown++;
+          }
+          if (count == 0) note(left, 130, answered, tr("Nothing in the next 7 days", "Nichts in den nächsten 7 Tagen"));
+          else if (shown < count) more(left, y + 12, count - shown);
+        }
+        if (todo) {
+          const int x_list = calendar ? 464 : left;
+          if (calendar) it.filled_rectangle(449, 56, 1, 412, black);
+          const auto lines = lines_of(id(todo_list));
+          int count = 0;
+          const bool answered = !lines.empty() && sscanf(lines[0].c_str(), "%d|", &count) == 1;
+          heading(x_list, "\U000F0756", answered ? lines[0].substr(lines[0].find('|') + 1) : tr("List", "Liste"), right);
+          const int shown = std::min<int>(lines.empty() ? 0 : lines.size() - 1, count > 9 ? 8 : 9);
+          for (int i = 0; i < shown; i++) {
+            const int y = 102 + i * 41;
+            dotted_row(x_list, right, y);
+            it.rectangle(x_list + 2, y + 11, 20, 20, black);
+            it.rectangle(x_list + 3, y + 12, 18, 18, black);
+            text(x_list + 36, y + 21, id(font_text), TextAlign::CENTER_LEFT, fit(lines[i + 1], id(font_text), right - x_list - 36));
+          }
+          if (count == 0) note(x_list, 130, answered, tr("Nothing on the list", "Nichts auf der Liste"));
+          else if (shown < count) more(x_list, 102 + shown * 41 + 18, count - shown);
+        }
         return;
       }
 
@@ -870,7 +1145,7 @@ display:
       const Condition current = condition(id(weather_condition).state);
       const std::string temperature_now = number(id(weather_temperature).state, 1) + "°", condition_now = tr(current.en, current.de);
       text(left + 60, 112, id(icon_huge), TextAlign::CENTER, current.icon);
-      text(left + 132, 96, text_width(temperature_now, id(font_huge)) > 188 ? id(font_value) : id(font_huge),
+      text(left + 132, 96, text_width(temperature_now, id(font_huge)) > 184 ? id(font_value) : id(font_huge),
            TextAlign::CENTER_LEFT, temperature_now);
       text(left + 134, 152, text_width(condition_now, id(font_title)) > 184 ? id(font_bold_small) : id(font_title),
            TextAlign::CENTER_LEFT, condition_now);
@@ -892,21 +1167,30 @@ display:
       double angle = d + 6.289 * sin(moon) - 2.1 * sin(sun) + 1.274 * sin(d2 - moon) + 0.658 * sin(d2) +
                      0.214 * sin(2 * moon) + 0.11 * sin(d2 / 2);
       angle -= 360 * floor(angle / 360);
-      const int moon_x = 388, moon_y = 107, moon_radius = 23;
-      it.filled_circle(moon_x, moon_y, moon_radius + 2, black);
+      // A night sky with rounded corners
+      const int moon_x = 388, moon_y = 109, moon_radius = 24, corner = 14;
+      it.filled_rectangle(336 + corner, 54, 104 - 2 * corner, 112, black);
+      it.filled_rectangle(336, 54 + corner, 104, 112 - 2 * corner, black);
+      for (int x : {336 + corner, 439 - corner})
+        for (int y : {54 + corner, 165 - corner}) it.filled_circle(x, y, corner, black);
+      for (const auto &[x, y] : {std::pair{349, 92}, {355, 124}, {426, 88}, {421, 128}, {346, 108}, {431, 109}}) it.draw_pixel_at(x, y, white);
+      for (const auto &[x, y] : {std::pair{352, 78}, {424, 72}, {428, 120}}) {  // larger stars
+        it.filled_rectangle(x - 2, y, 5, 1, white);
+        it.filled_rectangle(x, y - 2, 1, 5, white);
+      }
+      it.circle(moon_x, moon_y, moon_radius, white);
       for (int y = -moon_radius; y <= moon_radius; y++) {  // lit from the right while waxing, as seen from the north
         const float half = sqrtf(moon_radius * moon_radius - y * y), edge = half * cosf(angle * M_PI / 180);
         const int from = lroundf(angle < 180 ? edge : -half), to = lroundf(angle < 180 ? half : -edge);
         if (to > from) it.filled_rectangle(moon_x + from, moon_y + y, to - from + 1, 1, white);
       }
+      it.print(moon_x, 69, id(font_tiny), white, TextAlign::CENTER, tr("Moon", "Mond"));
       // Full and new moon last about one day before and after the exact time
-      it.rectangle(338, 56, 100, 108, black);
-      text(moon_x, 69, id(font_tiny), TextAlign::CENTER, tr("Moon", "Mond"));
-      text(moon_x, 148, id(font_tiny), TextAlign::CENTER,
-           fabs(angle - 180) < 12            ? tr("full", "voll")
-           : angle < 12 || angle > 360 - 12 ? tr("new", "neu")
-           : angle < 180                    ? tr("waxing", "zunehmend")
-                                            : tr("waning", "abnehmend"));
+      it.print(moon_x, 149, id(font_tiny), white, TextAlign::CENTER,
+               fabs(angle - 180) < 12            ? tr("full", "voll")
+               : angle < 12 || angle > 360 - 12 ? tr("new", "neu")
+               : angle < 180                    ? tr("waxing", "zunehmend")
+                                                : tr("waning", "abnehmend"));
 
       // ----- Black bars at the bottom: weather warning, offline devices -----
       std::vector<std::string> bars;
@@ -957,11 +1241,14 @@ display:
         return std::isnan(temperature->state) || minutes_since(last_seen) > ${stale_after_hours} * 60;
       };
 
+      // Notes at the bottom left: icon, title, details. Two fit without a black bar, one above a single bar.
+      std::vector<std::tuple<const char *, std::string, std::string>> notes;
+
       // ----- Ventilation tip: rooms where outside air removes moisture, otherwise rooms that it cools -----
       bool raining = false;
       for (const char *key : {"rainy", "pouring", "lightning", "lightning-rainy", "hail", "snowy-rainy", "snowy"})
         raining |= id(weather_condition).state == key;
-      if (id(ventilation_tip).state && id(outdoor_room) >= 0 && !raining && bars.size() < 2) {
+      if (id(ventilation_tip).state && id(outdoor_room) >= 0 && !raining) {
         auto dew_point = [](float temperature, float humidity) {  // Magnus formula
           const float x = logf(humidity / 100) + 17.62f * temperature / (243.12f + temperature);
           return 243.12f * x / (17.62f - x);
@@ -980,19 +1267,29 @@ display:
           if (temperature >= 25 && drier >= 0 && cooler >= 2) warm += (warm.empty() ? "" : ", ") + std::string(std::get<0>(room));
         }
         const std::string names = humid.empty() ? warm : humid;
-        if (!names.empty() && !has_failed(std::get<1>(outside), std::get<3>(outside))) {
-          const char *window = "\U000F11DC";  // window-open-variant
-          if (bars.empty()) {
-            dotted_row(left, 436, 412);
-            text(left + 22, 444, id(icon_row), TextAlign::CENTER, window);
-            text(left + 56, 433, id(font_bold), TextAlign::CENTER_LEFT,
-                 humid.empty() ? tr("Airing recommended (cools)", "Lüften empfohlen (kühlt)")
-                               : tr("Airing recommended", "Lüften empfohlen"));
-            text(left + 56, 458, id(font_small), TextAlign::CENTER_LEFT, fit(names, id(font_small), 364));
-          } else {
-            text(left + 14, 420, id(icon_small), TextAlign::CENTER, window);
-            text(left + 36, 420, id(font_small), TextAlign::CENTER_LEFT, fit(tr("Airing recommended: ", "Lüften empfohlen: ") + names, id(font_small), 384));
-          }
+        if (!names.empty() && !has_failed(std::get<1>(outside), std::get<3>(outside)))
+          notes.emplace_back("\U000F11DC",  // window-open-variant
+                             humid.empty() ? tr("Airing recommended (cools)", "Lüften empfohlen (kühlt)")
+                                           : tr("Airing recommended", "Lüften empfohlen"), names);
+      }
+      const int weak = atoi(id(weak_batteries).c_str());
+      if (weak > 0)
+        notes.emplace_back("\U000F0083",  // battery-alert
+                           weak == 1 ? tr("Weak battery", "Batterie schwach") : str_sprintf(tr("%d weak batteries", "%d schwache Batterien"), weak),
+                           id(weak_batteries).substr(id(weak_batteries).find('|') + 1));
+
+      if (bars.empty() && !notes.empty()) dotted_row(left, 436, 412);
+      if (bars.empty() && notes.size() == 1) {
+        const auto &[icon, title, details] = notes[0];
+        text(left + 22, 444, id(icon_row), TextAlign::CENTER, icon);
+        text(left + 56, 433, id(font_bold), TextAlign::CENTER_LEFT, title);
+        text(left + 56, 458, id(font_small), TextAlign::CENTER_LEFT, fit(details, id(font_small), 364));
+      } else {
+        for (size_t i = 0; i < std::min<size_t>(notes.size(), bars.empty() ? 2 : bars.size() == 1 ? 1 : 0); i++) {
+          const auto &[icon, title, details] = notes[i];
+          const int y = bars.empty() ? 430 + 29 * i : 420;
+          text(left + 14, y, id(icon_small), TextAlign::CENTER, icon);
+          text(left + 36, y, id(font_small), TextAlign::CENTER_LEFT, fit(title + ": " + details, id(font_small), 384));
         }
       }
 
@@ -1053,7 +1350,7 @@ font:                        # 1 bit per pixel, the panel has no grey
   - { file: "gfonts://Inter@700", id: font_bold_small, size: 18, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@500", id: font_text, size: 23, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@500", id: font_small, size: 18, glyphsets: [GF_Latin_Core] }
-  - { file: "gfonts://Inter@500", id: font_tiny, size: 16, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@500", id: font_tiny, size: 15, glyphsets: [GF_Latin_Core] }
   - file: &icons { type: web, url: "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/v7.4.47/fonts/materialdesignicons-webfont.ttf" }
     id: icon_huge
     size: 122
@@ -1076,7 +1373,7 @@ font:                        # 1 bit per pixel, the panel has no grey
       - "\U000F0F2F"  # weather-cloudy-alert
   - { file: *icons, id: icon_day, size: 90, glyphs: *weather_icons }
   - { file: *icons, id: icon_medium, size: 66, glyphs: *weather_icons }
-  - { file: *icons, id: icon_row, size: 44, glyphs: ["\U000F0026", "\U000F11DC"] }  # alert, window-open-variant
+  - { file: *icons, id: icon_row, size: 44, glyphs: ["\U000F0026", "\U000F0083", "\U000F11DC"] }  # alert, battery-alert, window-open-variant
   - file: *icons
     id: icon_small
     size: 28
@@ -1084,5 +1381,7 @@ font:                        # 1 bit per pixel, the panel has no grey
       - "\U000F0026"  # alert
       - "\U000F0079"  # battery
       - "\U000F0083"  # battery-alert
+      - "\U000F00ED"  # calendar
       - "\U000F06A5"  # power-plug
+      - "\U000F0756"  # format-list-checks
       - "\U000F11DC"  # window-open-variant
