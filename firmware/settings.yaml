@@ -1,0 +1,19 @@
+# Hands the settings from dashboard.yaml to the C++ files, which cannot see substitutions.
+
+esphome:
+  includes:
+    - cpp
+  on_boot:
+    - priority: 100
+      then:
+        - lambda: |-
+            dashboard::settings = {
+                .german = strcmp("${language}", "de") == 0,
+                .stale_after_hours = ${stale_after_hours},
+                .night_from = ${night_from},
+                .night_until = ${night_until},
+                .battery_empty_at = ${battery_empty_at},
+                .refresh_battery = "${refresh_battery}",
+                .calendar = strlen("${calendar_entity}") > 0,
+                .todo = strlen("${todo_entity}") > 0,
+            };

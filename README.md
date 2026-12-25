@@ -10,16 +10,17 @@ For the larger reTerminal E1003 with touch screen, see
 
 | Dashboard | Next 24 hours |
 |---|---|
-| ![Dashboard with ventilation tip and weak battery](docs/dashboard.png) | ![Temperature and precipitation by the hour](docs/hourly.png) |
+| ![Dashboard with ventilation tip and weak battery](tests/expected/dashboard.png) | ![Temperature and precipitation by the hour](tests/expected/hours.png) |
 | **Ten-day forecast** | **Room history** |
-| ![Forecast for ten days](docs/forecast.png) | ![Temperature history of one room for 24 hours and 7 days](docs/history.png) |
-| **Appointments and list** | |
-| ![Calendar for seven days next to a shopping list](docs/lists.png) | |
+| ![Forecast for ten days](tests/expected/days.png) | ![Temperature history of one room for 24 hours and 7 days](tests/expected/room.png) |
+| **Appointments and list** | **Two black bars** |
+| ![Calendar for seven days next to a shopping list](tests/expected/lists.png) | ![Severe weather warning and an offline device](tests/expected/two_bars.png) |
 
-*German screen, rendered on a computer with sample data.*
+*German screen, drawn by the automatic tests with sample data.*
 
-> **Status:** runs on an E1001 with hardware v1.2 and ESPHome 2026.12.2. Waking up with the buttons, battery life
-> and the buzzer have not been confirmed yet.
+> **Status:** version 1 runs on an E1001 with hardware v1.2. The current version is rebuilt inside, with the same functions and the
+> same configuration. It passes all [tests](docs/development.md#tests) on a computer, but nobody has confirmed it on the device yet.
+> Waking up with the buttons, battery life and the buzzer are also still unconfirmed.
 
 ## Features
 
@@ -42,7 +43,8 @@ For the larger reTerminal E1003 with touch screen, see
 | Buttons | react at once | wake the device and open their page |
 | Header | time of the last update | time of the last update, interval and battery level |
 
-If Home Assistant cannot be reached, the last picture stays on the screen. Its header shows how old it is.
+If Home Assistant cannot be reached, the last picture stays on the screen, on battery and on USB power. Its header shows how old
+it is.
 
 ## Buttons
 
@@ -77,8 +79,7 @@ Flashing replaces the factory firmware. Use a USB data cable for the first insta
    [Flash Download Tool](https://docs.espressif.com/projects/esp-test-tools/en/latest/esp32s3/production_stage/tools/flash_download_tool.html).
 4. Add the discovered device in Home Assistant.
 5. Open the device's options in the ESPHome integration and enable **Allow the device to perform Home Assistant
-   actions**. Without it, there is no forecast, no history and no offline notice, and the screen says "Home Assistant does
-   not answer".
+   actions**. All data comes this way. Without it, the screen only says "Home Assistant does not answer".
 6. Press the green button.
 
 ## Configuration
@@ -230,9 +231,10 @@ the device about USB power ([schematic](https://files.seeedstudio.com/wiki/reter
 On older hardware the dashboard assumes battery, even on USB. If the plug symbol does not appear in the top right corner while
 USB is connected, set `power_supply` to `usb` or `battery` yourself.
 
-### Updates
+### Updates and versions
 
-ESPHome checks this repository for updates once a day when you install. To stay on a fixed version, set `ref` to a commit.
+With `ref: main`, each installation loads the current state of this repository, at most once a day. If you would rather decide
+yourself when to update, set `ref` to a version, for example `v1.0`. That is also the way back if an update causes trouble.
 
 ### Encryption
 
@@ -275,6 +277,11 @@ ota:
 - **Plugging in USB** does not wake the device. It notices USB power at the next refresh or when you press a button.
 - **Logs and updates over Wi-Fi** need a device that is awake. Plug in USB and press the green button, or hold the green button
   for three seconds. The header then says how long the device stays awake.
+
+## Development
+
+[docs/development.md](docs/development.md) explains how the project is built and tested, and [docs/requirements.md](docs/requirements.md)
+what it has to do. Changes are welcome.
 
 ## License
 

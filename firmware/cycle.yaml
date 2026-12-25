@@ -1,0 +1,84 @@
+# Refreshing, turning pages and falling asleep: the steps that take time. The decisions are in cpp/cycle.h.
+#
+# USB power: always awake, refreshes every ${refresh_mains}.
+# Battery:   wakes up, refreshes and sleeps for ${refresh_battery}, at night as long as the night mode says.
+#            After a button it stays awake for one minute.
+
+interval:
+  - interval: ${refresh_mains}
+    startup_delay: ${refresh_mains}
+    then:
+      - script.execute: refresh
+  - interval: 10s
+    then:
+      - lambda: dashboard::power_changed();
+  - interval: 250ms
+    then:
+      - lambda: dashboard::tick();
+
+script:
+  - id: refresh
+    mode: restart
+    then:
+      - lambda: dashboard::preparing = true;
+      - script.execute: read_power
+      - script.execute: measure_battery
+      - script.wait: measure_battery
+      - if:
+          condition:
+            lambda: return dashboard::battery_ran_out();
+          then:              # without waiting for Home Assistant, as the battery may not last that long
+            - lambda: dashboard::ask_to_charge();
+          else:
+            - lambda: id(battery_empty) = false;
+            - wait_until:    # this is what costs the most battery
+                condition:
+                  lambda: return dashboard::connected();
+                timeout: !lambda "return (dashboard::on_mains ? 60 : 30) * dashboard::second;"
+            - if:
+                condition:
+                  lambda: return dashboard::connected();
+                then:
+                  - delay: 50ms        # it announces that it takes questions in the same packet as the connection
+                  - wait_until:        # after power-on, it also sends the time
+                      condition:
+                        lambda: return dashboard::now().is_valid();
+                      timeout: 5s
+                  - lambda: |-
+                      dashboard::preparing = false;
+                      if (id(last_awake) > 0) id(awake_time).publish_state(id(last_awake));
+                      id(last_awake) = 0;
+                  - script.execute: show_page
+                  - script.wait: show_page
+                else:
+                  - lambda: dashboard::keep_picture();
+      - lambda: |-
+          dashboard::preparing = false;
+          dashboard::refreshed = true;
+
+  - id: show_page            # the current one, with fresh data
+    mode: restart
+    then:
+      - lambda: dashboard::ask_questions();
+      - wait_until:
+          condition:
+            lambda: return dashboard::unanswered == 0;
+          timeout: !lambda return 10 * dashboard::second;
+      - if:
+          condition:
+            lambda: return dashboard::page_ready();
+          then:
+            - script.execute: draw
+
+  - id: watch_green          # also while waking up, when the button is already down
+    mode: restart
+    then:
+      - wait_until:
+          condition:
+            lambda: return !id(button_green).state;
+          timeout: !lambda return 3 * dashboard::second;
+      - if:
+          condition:
+            lambda: return id(button_green).state;
+          then:
+            - lambda: dashboard::toggle_awake();

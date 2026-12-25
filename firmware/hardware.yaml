@@ -1,0 +1,225 @@
+# Everything that is specific to the reTerminal E1001: board, screen, buttons, power supply, buzzer and deep sleep.
+#
+# The other files only use these names from here, so that tests/hardware.yaml can replace this file on a computer:
+#   scripts   draw, read_power, measure_battery, chime, fall_asleep
+#   sensors   battery_level, button_green
+#   values    battery_empty, has_picture, severe_warning, last_awake, which survive deep sleep
+
+esp32:
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+
+logger:
+  hardware_uart: UART0
+
+ota:
+  - platform: esphome
+
+wifi:                        # saves battery: no search for the network and no request for an address at each wake-up
+  fast_connect:
+    storage: rtc
+  lease_cache:
+    max_age: 12h
+
+globals:
+  - id: battery_empty        # the screen asks to charge the battery
+    type: bool
+    restore_value: true
+  - id: has_picture          # the screen shows the dashboard, also after deep sleep or a restart
+    type: bool
+    restore_value: true
+    storage: rtc
+  - id: severe_warning       # was there at the last refresh
+    type: bool
+    restore_value: true
+    storage: rtc
+  - id: last_awake           # seconds the device was awake before it fell asleep
+    type: float
+    restore_value: true
+    storage: rtc
+
+# ---------- Screen ----------
+
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+display:
+  - platform: epaper_spi
+    id: epaper_display
+    model: seeed-reterminal-e1001
+    update_interval: never
+    full_update_every: 10    # partial refreshes in between, they do not flash
+    lambda: dashboard::draw_screen(it);
+
+script:
+  - id: draw                 # runs until the picture is complete
+    mode: restart
+    then:
+      - wait_until:          # the display ignores updates while it is busy
+          lambda: return !id(epaper_display).is_updating();
+      - component.update: epaper_display
+      - wait_until:
+          lambda: return !id(epaper_display).is_updating();
+
+  - id: read_power
+    then:
+      - lambda: |-
+          const std::string supply = "${power_supply}";
+          uint8_t status;  // charger register 0x08, bit 2: valid USB input
+          if (supply != "auto") {
+            dashboard::on_mains = supply == "usb";
+          } else if (id(charger).read_byte(0x08, &status)) {
+            dashboard::on_mains = status & 0x04;
+          } else {
+            ESP_LOGW("power", "No charger found, assuming battery. See power_supply in README.md");
+            dashboard::on_mains = false;
+          }
+          id(mains_power).publish_state(dashboard::on_mains);
+
+  - id: measure_battery
+    then:
+      - output.turn_on: battery_divider
+      - delay: 50ms
+      - component.update: battery_voltage
+      - output.turn_off: battery_divider
+
+  - id: chime                # runs until the sound is over
+    then:
+      - rtttl.play: "chime:d=4,o=6,b=140:e,c"
+      - wait_until:
+          lambda: return !id(buzzer).is_playing();
+
+  - id: fall_asleep
+    parameters: { minutes: int }   # 0: ${refresh_battery}
+    then:
+      - lambda: id(last_awake) = millis() / 1000.0f;
+      - if:
+          condition:
+            lambda: return minutes > 0;
+          then:
+            - deep_sleep.enter:
+                id: deep_sleep_control
+                sleep_duration: !lambda return minutes * 60000;
+          else:
+            - deep_sleep.enter: deep_sleep_control
+
+# ---------- Buttons and waking up ----------
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: dashboard::start(deep_sleep::get_wakeup_cause() == deep_sleep::WAKEUP_CAUSE_GPIO);
+
+binary_sensor:
+  - platform: gpio
+    id: button_green
+    pin: { number: GPIO3, mode: INPUT_PULLUP, inverted: true, allow_other_uses: true }
+    on_press:
+      - lambda: dashboard::press_green();
+  - platform: gpio
+    id: button_left
+    pin: { number: GPIO5, mode: INPUT_PULLUP, inverted: true, allow_other_uses: true }
+    on_press:
+      - lambda: dashboard::turn_page(-1);
+  - platform: gpio
+    id: button_right
+    pin: { number: GPIO4, mode: INPUT_PULLUP, inverted: true, allow_other_uses: true }
+    on_press:
+      - lambda: dashboard::turn_page(1);
+  - platform: template
+    id: mains_power
+    name: Mains power
+    device_class: plug
+
+deep_sleep:
+  id: deep_sleep_control
+  sleep_duration: ${refresh_battery}
+  esp32_ext1_wakeup:
+    mode: ANY_LOW
+    pins:
+      - pin: { number: GPIO3, allow_other_uses: true }
+      - pin: { number: GPIO5, allow_other_uses: true }
+        on_wake:
+          - lambda: dashboard::page = -1;
+      - pin: { number: GPIO4, allow_other_uses: true }
+        on_wake:
+          - lambda: dashboard::page = 1;
+
+# ---------- Power supply ----------
+
+i2c:
+  - id: i2c_sensors
+    sda: GPIO19
+    scl: GPIO20
+  - id: i2c_charger
+    sda: GPIO39
+    scl: GPIO40
+
+i2c_device:
+  id: charger                # SY6974B, only on hardware v1.2 and newer
+  i2c_id: i2c_charger
+  address: 0x6B
+
+sensor:
+  - platform: adc
+    id: battery_voltage
+    pin: GPIO1
+    attenuation: 12db
+    samples: 64
+    update_interval: never
+    filters:
+      - multiply: 2.0        # on-board voltage divider
+  - platform: copy
+    source_id: battery_voltage
+    id: battery_level
+    name: Battery
+    unit_of_measurement: "%"
+    device_class: battery
+    accuracy_decimals: 0
+    filters:
+      - calibrate_linear:
+          method: exact      # follow the curve; the default would fit a straight line
+          datapoints:
+            - 3.27 -> 0.0
+            - 3.41 -> 10.0
+            - 3.49 -> 20.0
+            - 3.58 -> 30.0
+            - 3.68 -> 40.0
+            - 3.75 -> 50.0
+            - 3.80 -> 60.0
+            - 3.85 -> 70.0
+            - 3.91 -> 80.0
+            - 3.96 -> 90.0
+            - 4.15 -> 100.0
+      - clamp: { min_value: 0, max_value: 100 }
+
+output:
+  - platform: gpio
+    id: battery_divider
+    pin: GPIO21
+  - platform: ledc
+    id: buzzer_pin
+    pin: { number: GPIO45, ignore_strapping_warning: true }
+
+# ---------- Buzzer and microSD card ----------
+
+rtttl:
+  id: buzzer
+  output: buzzer_pin
+  gain: 10%                  # duty cycle: 50 % is the loudest
+
+switch:
+  # The card shares the display's SPI bus. Unless it is deselected, an inserted card garbles the picture:
+  # https://github.com/esphome/esphome/issues/23367
+  - platform: gpio
+    id: sd_card_deselect
+    pin: GPIO14
+    restore_mode: ALWAYS_ON
+    internal: true

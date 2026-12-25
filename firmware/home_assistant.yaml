@@ -1,0 +1,261 @@
+# Everything that goes between the reTerminal and Home Assistant.
+
+api:
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# ---------- Settings and measurements on the device page in Home Assistant ----------
+
+sensor:
+  - platform: template
+    id: awake_time           # of the previous wake-up, because Home Assistant could not receive it while falling asleep
+    name: Awake time
+    icon: mdi:timer-outline
+    unit_of_measurement: s
+    device_class: duration
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: never
+
+select:
+  - platform: template
+    id: night_mode
+    name: Night mode         # only on battery
+    icon: mdi:weather-night
+    entity_category: config
+    options: ["Off", "Hourly", "Pause"]   # in the order of NightMode in cpp/logic.h
+    initial_option: Hourly
+    restore_value: true
+    optimistic: true
+
+switch:
+  - platform: template
+    id: ventilation_tip
+    name: Ventilation tip    # takes effect with the next refresh
+    icon: mdi:window-open-variant
+    entity_category: config
+    restore_mode: RESTORE_DEFAULT_ON
+    optimistic: true
+  - platform: template
+    id: warning_sound
+    name: Warning sound      # for severe weather, not at night
+    icon: mdi:bullhorn
+    entity_category: config
+    restore_mode: RESTORE_DEFAULT_OFF
+    optimistic: true
+
+button:
+  - platform: template
+    name: Test warning sound
+    icon: mdi:volume-high
+    entity_category: config
+    on_press:
+      - script.execute: chime
+
+# ---------- Questions the pages ask ----------
+#
+# cpp/questions.h decides which page asks what, and reads the answers. `response_template` runs in Home Assistant and only
+# picks the data: what is today, late or severe is decided on the device. Its result arrives as JSON. Times are local.
+
+script:
+  - id: ask_weather          # now and the next days
+    parameters: { request: int }
+    then:
+      - homeassistant.action:
+          action: weather.get_forecasts
+          data:
+            entity_id: "${weather_entity}"
+            type: daily
+          capture_response: true
+          response_template: |-
+            {%- set weather = '${weather_entity}' -%}
+            {%- set ns = namespace(days=[]) -%}
+            {%- for day in response[weather].forecast[:11] if day.temperature is number -%}
+              {%- set ns.days = ns.days + [{
+                'condition': day.condition | default('', true),
+                'date': as_local(as_datetime(day.datetime)).strftime('%Y-%m-%d'),
+                'high': day.temperature,
+                'low': day.templow if day.templow is number else day.temperature,
+                'precipitation': day.precipitation | default(0, true),
+                'uv': day.uv_index if day.uv_index is number else none,
+              }] -%}
+            {%- endfor -%}
+            {{ {
+              'now': {
+                'condition': states(weather),
+                'temperature': state_attr(weather, 'temperature'),
+                'humidity': state_attr(weather, 'humidity'),
+                'wind': state_attr(weather, 'wind_speed'),
+                'pressure': state_attr(weather, 'pressure'),
+                'uv': state_attr(weather, 'uv_index'),
+              },
+              'days': ns.days,
+            } }}
+          on_success:
+            - lambda: if (dashboard::answered(request)) dashboard::read_weather(response["response"]);
+          on_error:
+            - lambda: if (dashboard::failed(request, "Weather", error)) dashboard::weather = {}, dashboard::days.reset();
+
+  - id: ask_hours
+    parameters: { request: int }
+    then:
+      - homeassistant.action:
+          action: weather.get_forecasts
+          data:
+            entity_id: "${weather_entity}"
+            type: hourly
+          capture_response: true
+          response_template: |-
+            {%- set ns = namespace(hours=[]) -%}
+            {%- for hour in response['${weather_entity}'].forecast[:24] if hour.temperature is number -%}
+              {%- set ns.hours = ns.hours + [{
+                'condition': hour.condition | default('', true),
+                'time': as_local(as_datetime(hour.datetime)).strftime('%Y-%m-%dT%H:%M'),
+                'temperature': hour.temperature,
+                'precipitation': hour.precipitation | default(0, true),
+              }] -%}
+            {%- endfor -%}
+            {{ ns.hours }}
+          on_success:
+            - lambda: if (dashboard::answered(request)) dashboard::read_hours(response["response"]);
+          on_error:
+            - lambda: if (dashboard::failed(request, "Hourly forecast", error)) dashboard::hours.reset();
+
+  # For the next two, only the template matters. It needs an action that returns something, and this one always works.
+  - id: ask_rooms
+    parameters: { request: int }
+    then:
+      - homeassistant.action:
+          action: recorder.get_statistics
+          data: &no_statistics
+            statistic_ids: sensor.none
+            period: hour
+            types: mean
+            start_time: !lambda return dashboard::now().strftime("%Y-%m-%dT%H:%M:%S");
+          capture_response: true
+          response_template: !lambda return dashboard::rooms_template();
+          on_success:
+            - lambda: if (dashboard::answered(request)) dashboard::read_rooms(response["response"]);
+          on_error:
+            - lambda: if (dashboard::failed(request, "Rooms", error)) dashboard::forget_rooms();
+
+  - id: ask_status           # weather warnings, offline devices and weak batteries
+    parameters: { request: int }
+    then:
+      - homeassistant.action:
+          action: recorder.get_statistics
+          data: *no_statistics
+          capture_response: true
+          response_template: |-
+            {%- set ns = namespace(warnings=[], offline=[], batteries=[]) -%}
+
+            {%- set sensor = '${warning_entity}' -%}
+            {%- for i in range(1, 1 + (state_attr(sensor, 'warning_count') | int(0) if sensor else 0)) -%}
+              {%- set end = state_attr(sensor, 'warning_%d_end' % i) -%}
+              {%- set ns.warnings = ns.warnings + [{
+                'name': state_attr(sensor, 'warning_%d_name' % i) | title | replace(' Mit ', ' mit ') | replace(' Und ', ' und '),
+                'level': state_attr(sensor, 'warning_%d_level' % i) | int(0),
+                'end': as_local(as_datetime(end)).strftime('%Y-%m-%dT%H:%M') if end else none,
+              }] -%}
+            {%- endfor -%}
+
+            {#- Devices without a battery sensor run on mains power. They may just be unplugged. -#}
+            {%- for device in label_devices('${offline_label}') -%}
+              {%- set entities = device_entities(device) -%}
+              {%- if entities | select('is_state_attr', 'device_class', 'battery') | list
+                  and not entities | reject('is_state', 'unavailable') | list -%}
+                {%- set ns.offline = ns.offline + [device_name(device) or device] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- for entity in label_entities('${offline_label}') if is_state(entity, 'unavailable') -%}
+              {%- set device = device_id(entity) -%}
+              {%- if not device or device_entities(device) | select('is_state_attr', 'device_class', 'battery') | list -%}
+                {%- set ns.offline = ns.offline + [state_attr(entity, 'friendly_name') or entity] -%}
+              {%- endif -%}
+            {%- endfor -%}
+
+            {#- Zigbee2MQTT uses the MQTT integration. Some devices report a level, some only whether it is low. -#}
+            {%- for entity in (integration_entities('mqtt') + integration_entities('zha'))
+                | select('is_state_attr', 'device_class', 'battery') -%}
+              {%- set state = states(entity) -%}
+              {%- if state == 'on' or state | float(100) <= 15 -%}
+                {%- set ns.batteries = ns.batteries + [{
+                  'name': device_name(entity) or entity,
+                  'level': none if state == 'on' else state | float | round | int,
+                }] -%}
+              {%- endif -%}
+            {%- endfor -%}
+
+            {{ {'warnings': ns.warnings, 'offline': ns.offline, 'batteries': ns.batteries} }}
+          on_success:
+            - lambda: if (dashboard::answered(request)) dashboard::read_status(response["response"]);
+          on_error:
+            - lambda: if (dashboard::failed(request, "Warnings and devices", error)) dashboard::status.reset();
+
+  - id: ask_history
+    parameters: { request: int, range: int }   # days
+    then:
+      - homeassistant.action:
+          action: recorder.get_statistics
+          data:
+            statistic_ids: !lambda return dashboard::rooms[dashboard::page - dashboard::PAGE_ROOMS].temperature_id;
+            period: !lambda 'return range == 1 ? "5minute" : "hour";'
+            types: mean
+            start_time: !lambda return ESPTime::from_epoch_local(dashboard::now().timestamp - range * 86400).strftime("%Y-%m-%dT%H:%M:%S");
+          capture_response: true
+          response_template: |-
+            {%- set points = (response.statistics.values() | list + [[]]) | first | selectattr('mean', 'number') | list -%}
+            {{ zip(points | map(attribute='start') | map('as_timestamp') | map('int'),
+                   points | map(attribute='mean') | map('round', 3)) | list }}
+          on_success:
+            - lambda: if (dashboard::answered(request)) dashboard::read_history(response["response"], range);
+          on_error:
+            - lambda: dashboard::failed(request, "Temperature history", error);
+
+  - id: ask_events
+    parameters: { request: int }
+    then:
+      - homeassistant.action:
+          action: calendar.get_events
+          data:
+            entity_id: "${calendar_entity}"
+            start_date_time: !lambda return dashboard::now().strftime("%Y-%m-%dT%H:%M:%S");
+            end_date_time: !lambda return ESPTime::from_epoch_local(dashboard::now().timestamp + 7 * 86400).strftime("%Y-%m-%dT%H:%M:%S");
+          capture_response: true
+          response_template: |-
+            {%- set ns = namespace(events=[]) -%}
+            {%- for event in response['${calendar_entity}'].events | sort(attribute='start') -%}
+              {%- set ns.events = ns.events + [{
+                'title': (event.summary or '?')[:60],
+                'start': as_local(as_datetime(event.start)).strftime('%Y-%m-%dT%H:%M') if 'T' in event.start else event.start,
+              }] -%}
+            {%- endfor -%}
+            {{ ns.events }}
+          on_success:
+            - lambda: if (dashboard::answered(request)) dashboard::read_events(response["response"]);
+          on_error:
+            - lambda: if (dashboard::failed(request, "Calendar", error)) dashboard::events.reset();
+
+  - id: ask_todo
+    parameters: { request: int }
+    then:
+      - homeassistant.action:
+          action: todo.get_items
+          data:
+            entity_id: "${todo_entity}"
+            status: needs_action
+          capture_response: true
+          response_template: |-
+            {%- set items = response['${todo_entity}']['items'] -%}
+            {{ {
+              'name': state_attr('${todo_entity}', 'friendly_name'),
+              'count': items | count,
+              'items': items[:9] | map(attribute='summary') | list,
+            } }}
+          on_success:
+            - lambda: if (dashboard::answered(request)) dashboard::read_todo(response["response"]);
+          on_error:
+            - lambda: if (dashboard::failed(request, "List", error)) dashboard::todo.reset();

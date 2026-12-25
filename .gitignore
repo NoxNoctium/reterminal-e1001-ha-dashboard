@@ -1,2 +1,9 @@
 .esphome/
 secrets.yaml
+
+# Tests
+tests/.cache/
+tests/.esphome/
+tests/output/
+
+__pycache__/

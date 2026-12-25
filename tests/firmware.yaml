@@ -1,0 +1,34 @@
+# The dashboard as a program for this computer, set up for the demo home. tests/screens.py builds and runs it.
+
+substitutions:
+  language: de
+  weather_entity: weather.demo
+  warning_entity: sensor.warning_level
+  stale_after_hours: "6"
+  refresh_mains: 60min       # screens.py decides when to refresh
+  refresh_battery: 30min
+  night_from: "23"
+  night_until: "5"
+  calendar_entity: calendar.familie
+  todo_entity: todo.einkaufsliste
+  battery_empty_at: "5"
+  offline_label: reterminal
+  power_supply: auto
+
+esphome:
+  name: dashboard-test
+  friendly_name: Dashboard
+
+packages:
+  settings: !include ../firmware/settings.yaml
+  hardware: !include hardware.yaml
+  home_assistant: !include ../firmware/home_assistant.yaml
+  cycle: !include ../firmware/cycle.yaml
+  fonts: !include ../firmware/fonts.yaml
+  # The rooms in the order of the screen
+  living_room: !include builtin_sensor.yaml
+  outside: !include { file: ../room.yaml, vars: { name: Außen, entity: aussen_thermometer, outdoor: true } }
+  kitchen: !include { file: ../room.yaml, vars: { name: Küche, entity: kueche_thermometer } }
+  bathroom: !include { file: ../room.yaml, vars: { name: Badezimmer oben, entity: bad_thermometer } }
+  office: !include { file: ../room.yaml, vars: { name: Arbeitszimmer, entity: arbeitszimmer_thermometer } }
+  bedroom: !include { file: ../room.yaml, vars: { name: Schlafzimmer, entity: schlafzimmer_thermometer } }

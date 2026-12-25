@@ -1,0 +1,19 @@
+# Replaces room_builtin.yaml on a computer: a built-in sensor that always measures the same.
+
+esphome:
+  on_boot:
+    - priority: 0
+      then:
+        - lambda: |-
+            dashboard::builtin_room = dashboard::rooms.size();
+            dashboard::rooms.push_back({
+                .name = "Wohnzimmer",
+                .temperature_id = "sensor.wohnzimmer_thermometer_temperature",
+                .temperature = 21.4,
+                .humidity = 46,
+            });
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: dashboard::builtin_measured_at = millis();

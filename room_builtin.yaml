@@ -17,17 +17,17 @@ sensor:
     temperature:
       name: Temperature
       id: builtin_temperature
-      on_value:
-        - lambda: id(builtin_measured_at) = millis();
       filters:
-        - offset: !lambda "return id(on_mains) ? id(offset_mains).state : id(offset_battery).state;"
+        - offset: !lambda "return dashboard::on_mains ? id(offset_mains).state : id(offset_battery).state;"
     humidity:
       name: Humidity
       id: builtin_humidity
       filters:
         - rh_correction:
             sensor_id: builtin_temperature
-            temperature_offset: !lambda "return id(on_mains) ? id(offset_mains).state : id(offset_battery).state;"
+            temperature_offset: !lambda "return dashboard::on_mains ? id(offset_mains).state : id(offset_battery).state;"
+      on_value:              # comes right after the temperature
+        - lambda: dashboard::builtin_measured(id(builtin_temperature).state, x);
 
 .offset_number: &offset_number
   platform: template
@@ -60,7 +60,9 @@ esphome:
   on_boot:
     - priority: 0
       then:
-        - lambda: id(rooms).emplace_back("${name}", id(builtin_temperature), id(builtin_humidity), nullptr, "${temperature}");
+        - lambda: |-
+            dashboard::builtin_room = dashboard::rooms.size();
+            dashboard::rooms.push_back({.name = "${name}", .temperature_id = "${temperature}"});
         # Measure right after waking up, before Wi-Fi warms up the device. The power supply selects the offset.
         - script.execute: read_power
         - component.update: builtin_sensor

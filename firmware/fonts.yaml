@@ -1,0 +1,48 @@
+# Text and icons, compiled for the sizes the pages use. The panel has no grey, so each pixel is black or white.
+
+font:
+  - { file: "gfonts://Inter@700", id: font_huge, size: 66, glyphs: "0123456789.,-°" }
+  - { file: "gfonts://Inter@700", id: font_value, size: 58, glyphs: "0123456789.,-°" }
+  - { file: "gfonts://Inter@700", id: font_row, size: 32, glyphs: "0123456789.,-°" }
+  - { file: "gfonts://Inter@700", id: font_notice, size: 76, glyphs: " ABaeklmprtuy" }
+  - { file: "gfonts://Inter@700", id: font_notice_small, size: 44, glyphs: " BPacdefghilnrstu" }
+  - { file: "gfonts://Inter@700", id: font_title, size: 26, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@700", id: font_bold, size: 21, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@700", id: font_bold_small, size: 18, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@500", id: font_text, size: 23, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@500", id: font_small, size: 18, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@500", id: font_tiny, size: 15, glyphsets: [GF_Latin_Core] }
+  - file: &icons { type: web, url: "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/v7.4.47/fonts/materialdesignicons-webfont.ttf" }
+    id: icon_huge
+    size: 122
+    glyphs: &weather_icons
+      - "\U000F0026"  # alert
+      - "\U000F0590"  # weather-cloudy
+      - "\U000F0591"  # weather-fog
+      - "\U000F0592"  # weather-hail
+      - "\U000F0593"  # weather-lightning
+      - "\U000F0594"  # weather-night
+      - "\U000F0595"  # weather-partly-cloudy
+      - "\U000F0596"  # weather-pouring
+      - "\U000F0597"  # weather-rainy
+      - "\U000F0598"  # weather-snowy
+      - "\U000F0599"  # weather-sunny
+      - "\U000F059D"  # weather-windy
+      - "\U000F059E"  # weather-windy-variant
+      - "\U000F067E"  # weather-lightning-rainy
+      - "\U000F067F"  # weather-snowy-rainy
+      - "\U000F0F2F"  # weather-cloudy-alert
+  - { file: *icons, id: icon_day, size: 90, glyphs: *weather_icons }
+  - { file: *icons, id: icon_medium, size: 66, glyphs: *weather_icons }
+  - { file: *icons, id: icon_row, size: 44, glyphs: ["\U000F0026", "\U000F0083", "\U000F11DC"] }  # alert, battery-alert, window-open-variant
+  - file: *icons
+    id: icon_small
+    size: 28
+    glyphs:
+      - "\U000F0026"  # alert
+      - "\U000F0079"  # battery
+      - "\U000F0083"  # battery-alert
+      - "\U000F00ED"  # calendar
+      - "\U000F06A5"  # power-plug
+      - "\U000F0756"  # format-list-checks
+      - "\U000F11DC"  # window-open-variant

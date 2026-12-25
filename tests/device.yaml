@@ -1,0 +1,17 @@
+# The complete firmware for the device, only to check that it can be built. example.yaml is the file for users.
+
+substitutions:
+  language: de
+  calendar_entity: calendar.family
+  todo_entity: todo.shopping_list
+  warning_entity: sensor.warning_level
+
+packages:
+  dashboard: !include ../dashboard.yaml
+  outside: !include { file: ../room.yaml, vars: { name: Outside, entity: outside_thermometer, outdoor: true } }
+  bedroom: !include { file: ../room.yaml, vars: { name: Bedroom, entity: bedroom_thermometer } }
+  living_room: !include { file: ../room_builtin.yaml, vars: { name: Living room } }
+
+wifi:
+  ssid: not-a-real-network
+  password: not-a-real-password

@@ -4,7 +4,7 @@
 #   entity:  Zigbee2MQTT device name, e.g. bedroom_thermometer
 #
 # Other thermometers: set temperature, humidity and last_seen to the full entity IDs. `entity` is then only a unique name.
-
+#
 # `outdoor: true` marks the outdoor thermometer. The ventilation tip compares the other rooms with it.
 
 defaults:
@@ -13,18 +13,15 @@ defaults:
   humidity: sensor.${entity}_humidity
   last_seen: sensor.${entity}_last_seen
 
-sensor:
-  - { platform: homeassistant, id: "room_${entity}_temperature", entity_id: "${temperature}" }
-  - { platform: homeassistant, id: "room_${entity}_humidity", entity_id: "${humidity}" }
-
-text_sensor:
-  - { platform: homeassistant, id: "room_${entity}_seen", entity_id: "${last_seen}" }
-
 esphome:
   on_boot:
     - priority: 0
       then:
         - lambda: |-
-            id(rooms).emplace_back("${name}", id(room_${entity}_temperature), id(room_${entity}_humidity),
-                                   id(room_${entity}_seen), "${temperature}");
-            if (${outdoor | lower}) id(outdoor_room) = id(rooms).size() - 1;
+            dashboard::rooms.push_back({
+                .name = "${name}",
+                .temperature_id = "${temperature}",
+                .humidity_id = "${humidity}",
+                .last_seen_id = "${last_seen}",
+                .outdoor = ${outdoor | lower},
+            });

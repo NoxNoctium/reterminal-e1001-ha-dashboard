@@ -1,0 +1,39 @@
+# The demo home for tests/screens.py. It stands still at Friday, 2026-12-25, 10:30. Only the forecast has to be a real
+# entity; screens.py sets everything else.
+
+homeassistant: { name: Demo, latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin, unit_system: metric, country: DE }
+http: { server_host: 127.0.0.1, server_port: 8123 }
+api:
+config:
+recorder: { auto_purge: false }
+logger: { default: warning }
+
+template:
+  - weather:
+      - name: Demo
+        unique_id: demo_weather
+        condition_template: rainy
+        temperature_template: "{{ 8.7 }}"
+        humidity_template: "{{ 85 }}"
+        temperature_unit: "°C"
+        forecast_daily_template: >-
+          {% set ns = namespace(days=[]) %}
+          {% for condition, high, low, rain, uv in [
+              ('rainy', 12, 9, 1.4, 1), ('cloudy', 11, 8, 0, 0), ('rainy', 8, 4, 0.9, none), ('snowy-rainy', 3, 0, 2.8, none),
+              ('partlycloudy', 2, -3, 0, none), ('sunny', 1, -5, 0, none), ('fog', 3, -2, 0, none), ('snowy', 0, -4, 4.6, none),
+              ('windy', 5, 1, 0, none), ('pouring', 9, 5, 12.3, none)] %}
+          {% set ns.days = ns.days + [{'datetime': (as_datetime('2026-12-25T00:00:00+01:00') + timedelta(days=loop.index0)).isoformat(),
+              'condition': condition, 'temperature': high, 'templow': low, 'precipitation': rain, 'uv_index': uv}] %}
+          {% endfor %}
+          {{ ns.days }}
+        forecast_hourly_template: >-
+          {% set ns = namespace(hours=[]) %}
+          {% for condition, temperature, rain in [
+              ('rainy', 8.7, 0.4), ('rainy', 9.2, 0.7), ('rainy', 9.8, 1.6), ('cloudy', 10.4, 0.2), ('cloudy', 11.1, 0), ('partlycloudy', 11.6, 0),
+              ('partlycloudy', 11.4, 0), ('partlycloudy', 10.7, 0), ('clear-night', 10.1, 0), ('clear-night', 9.6, 0), ('clear-night', 9.3, 0), ('fog', 9.1, 0),
+              ('fog', 9.0, 0), ('fog', 8.8, 0), ('cloudy', 8.6, 0), ('cloudy', 8.5, 0), ('rainy', 8.5, 0.3), ('rainy', 8.4, 0.8),
+              ('rainy', 8.2, 0.5), ('cloudy', 8.1, 0), ('cloudy', 8.0, 0), ('cloudy', 8.3, 0), ('cloudy', 8.9, 0), ('cloudy', 9.4, 0)] %}
+          {% set ns.hours = ns.hours + [{'datetime': (as_datetime('2026-12-25T10:00:00+01:00') + timedelta(hours=loop.index0)).isoformat(),
+              'condition': condition, 'temperature': temperature, 'precipitation': rain}] %}
+          {% endfor %}
+          {{ ns.hours }}

@@ -1,0 +1,143 @@
+# Replaces firmware/hardware.yaml on a computer. The screen becomes a picture file, and tests/screens.py plays the buttons,
+# the power supply and the passing of time through the actions below.
+
+host:
+  mac_address: "02:00:00:00:00:01"
+
+logger:
+  level: INFO
+
+globals:                     # stored in a file, as on the device
+  - { id: battery_empty, type: bool, restore_value: true }
+  - { id: has_picture, type: bool, restore_value: true }
+  - { id: severe_warning, type: bool, restore_value: true }
+  - { id: last_awake, type: float, restore_value: true }
+  - { id: usb, type: bool }  # the fake power supply
+
+# ---------- Screen ----------
+
+display:
+  - platform: snapshot
+    id: epaper_display
+    dimensions: 800x480
+    update_interval: never
+    lambda: dashboard::draw_screen(it);
+
+script:
+  - id: draw
+    mode: restart
+    then:
+      - component.update: epaper_display
+      - snapshot.take:
+          id: epaper_display
+          filename: !lambda return "screen-" + to_string(millis()) + ".bmp";
+      - delay: !lambda return dashboard::second / 10;
+      - lambda: ESP_LOGI("test", "drawn");
+
+  - id: read_power
+    then:
+      - lambda: |-
+          dashboard::on_mains = id(usb);
+          id(mains_power).publish_state(id(usb));
+
+  - id: measure_battery
+    then:
+      - delay: 1ms
+
+  - id: chime
+    then:
+      - lambda: ESP_LOGI("test", "chime");
+
+  - id: fall_asleep          # the program ends. screens.py starts it again to wake it up
+    parameters: { minutes: int }
+    then:
+      - lambda: |-
+          ESP_LOGI("test", "asleep, night pause %d", minutes);
+          id(last_awake) = 4.2;
+          App.safe_reboot();
+
+# ---------- Buttons and waking up ----------
+
+esphome:
+  on_boot:
+    - priority: 200
+      then:
+        - lambda: |-
+            auto setting = [](const char *name, int fallback) { return getenv(name) ? atoi(getenv(name)) : fallback; };
+            dashboard::second = setting("SECOND", 1000);
+            id(usb) = setting("USB", 0);
+            id(battery_level).publish_state(setting("BATTERY", 78));
+            for (auto *button : {id(button_green), id(button_left), id(button_right)}) button->publish_initial_state(false);
+    - priority: -100
+      then:
+        - lambda: |-
+            const char *button = getenv("WOKEN_BY");  // left, right or green, otherwise the timer
+            if (button != nullptr && strcmp(button, "left") == 0) dashboard::page = -1;
+            if (button != nullptr && strcmp(button, "right") == 0) dashboard::page = 1;
+            dashboard::start(button != nullptr);
+
+binary_sensor:
+  - platform: template
+    id: button_green
+    on_press:
+      - lambda: dashboard::press_green();
+  - platform: template
+    id: button_left
+    on_press:
+      - lambda: dashboard::turn_page(-1);
+  - platform: template
+    id: button_right
+    on_press:
+      - lambda: dashboard::turn_page(1);
+  - platform: template
+    id: mains_power
+    name: Mains power
+    device_class: plug
+
+sensor:
+  - platform: template
+    id: battery_level
+    name: Battery
+    unit_of_measurement: "%"
+    device_class: battery
+    accuracy_decimals: 0
+    update_interval: never
+
+# ---------- What screens.py can do ----------
+
+api:
+  actions:
+    - action: press
+      variables: { which: string, milliseconds: int }
+      then:
+        - lambda: |-
+            auto *button = which == "green" ? id(button_green) : which == "left" ? id(button_left) : id(button_right);
+            button->publish_state(true);
+        - delay: !lambda return milliseconds;
+        - lambda: |-
+            id(button_green).publish_state(false);
+            id(button_left).publish_state(false);
+            id(button_right).publish_state(false);
+    - action: power
+      variables: { on_usb: bool, battery: float }
+      then:
+        - lambda: |-
+            id(usb) = on_usb;
+            id(battery_level).publish_state(battery);
+    - action: language
+      variables: { german: bool }
+      then:
+        - lambda: dashboard::settings.german = german;
+    - action: speed          # how many milliseconds a second lasts
+      variables: { second: int }
+      then:
+        - lambda: dashboard::second = second;
+    - action: late_answer    # to a question from an earlier page
+      then:
+        - lambda: id(ask_history).execute(dashboard::request - 1, 1);
+        - delay: 300ms
+        - script.execute: draw
+    - action: rooms          # shows only the first ones
+      variables: { count: int }
+      then:
+        - lambda: dashboard::rooms.resize(count);
