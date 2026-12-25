@@ -28,7 +28,7 @@ For the larger reTerminal E1003 with touch screen, see
 - Temperature history of each room for 24 hours and 7 days
 - Severe weather warnings of the German weather service (DWD)
 - Ventilation tip: which rooms benefit from outside air right now
-- Current moon phase
+- Humidity, wind, air pressure, UV index and the current moon phase
 - Notice when important devices are offline
 - Adapts to the power supply:
 

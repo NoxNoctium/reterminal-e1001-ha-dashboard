@@ -64,7 +64,7 @@ globals:
     type: bool
   - id: updated_at           # time of the last refresh with data from Home Assistant
     type: time_t
-  # One line per day: condition|high|low|precipitation in mm|weekday (0 = Monday)|day of the month
+  # One line per day: condition|high|low|precipitation in mm|weekday (0 = Monday)|day of the month|UV index, -1: unknown
   - id: forecast
     type: std::string
   # One line per hour: condition|temperature|precipitation in mm|hour
@@ -103,6 +103,8 @@ sensor:
   - { platform: homeassistant, id: weather_temperature, entity_id: "${weather_entity}", attribute: temperature }
   - { platform: homeassistant, id: weather_humidity, entity_id: "${weather_entity}", attribute: humidity }
   - { platform: homeassistant, id: weather_wind, entity_id: "${weather_entity}", attribute: wind_speed }
+  - { platform: homeassistant, id: weather_pressure, entity_id: "${weather_entity}", attribute: pressure }
+  - { platform: homeassistant, id: weather_uv, entity_id: "${weather_entity}", attribute: uv_index }
 
   - platform: adc
     id: battery_voltage
@@ -388,7 +390,7 @@ script:
                       response_template: |-
                         {%- for f in response['${weather_entity}'].forecast[:10] if f.temperature is number -%}
                         {%- set day = as_local(as_datetime(f.datetime)) -%}
-                        {{ f.condition }}|{{ f.temperature | round(0) | int }}|{{ (f.templow if f.templow is number else f.temperature) | round(0) | int }}|{{ f.precipitation | default(0, true) | round(1) }}|{{ day.weekday() }}|{{ day.day }}
+                        {{ f.condition }}|{{ f.temperature | round(0) | int }}|{{ (f.templow if f.templow is number else f.temperature) | round(0) | int }}|{{ f.precipitation | default(0, true) | round(1) }}|{{ day.weekday() }}|{{ day.day }}|{{ f.uv_index | round(0) | int if f.uv_index is number else -1 }}
                         {% endfor -%}
                       on_success:
                         - lambda: |-
@@ -798,10 +800,10 @@ display:
       int days = 0;
       for (size_t pos = 0, end; (end = id(forecast).find('\n', pos)) != std::string::npos; pos = end + 1) {
         char key[24];
-        int high, low, weekday, date;
+        int high, low, weekday, date, uv;
         float rain;
-        if (sscanf(id(forecast).substr(pos, end - pos).c_str(), "%23[^|]|%d|%d|%f|%d|%d", key, &high, &low, &rain,
-                   &weekday, &date) != 6)
+        if (sscanf(id(forecast).substr(pos, end - pos).c_str(), "%23[^|]|%d|%d|%f|%d|%d|%d", key, &high, &low, &rain,
+                   &weekday, &date, &uv) != 7)
           continue;
         const int day = days++;
         if (day >= (ten_days ? 10 : 5)) continue;
@@ -815,7 +817,9 @@ display:
           text(x, y + 82, id(icon_day), TextAlign::CENTER, condition(key).icon);
           text(x - 5, y + 148, id(font_title), TextAlign::CENTER_RIGHT, highest);
           text(x + 5, y + 148, id(font_text), TextAlign::CENTER_LEFT, lowest);
-          if (rain > 0) text(x, y + 176, id(font_small), TextAlign::CENTER, number(rain, 1) + " mm");
+          std::string details = rain > 0 ? number(rain, 1) + " mm" : "";
+          if (uv > 0) details += (details.empty() ? "UV " : "  UV ") + to_string(uv);
+          text(x, y + 176, id(font_small), TextAlign::CENTER, details);
         } else {
           const int column = 84, x = left + column * day + column / 2;
           text(x, 262, id(font_bold), TextAlign::CENTER, name);
@@ -832,13 +836,26 @@ display:
       }
 
       // ----- Weather now -----
+      auto text_width = [&](const std::string &s, font::Font *font) {
+        int x1, y1, width, height;
+        it.get_text_bounds(0, 0, s.c_str(), font, TextAlign::TOP_LEFT, &x1, &y1, &width, &height);
+        return width;
+      };
       const Condition current = condition(id(weather_condition).state);
-      text(left + 70, 124, id(icon_huge), TextAlign::CENTER, current.icon);
-      text(left + 152, 100, id(font_huge), TextAlign::CENTER_LEFT, number(id(weather_temperature).state, 1) + "°");
-      text(left + 156, 172, id(font_title), TextAlign::CENTER_LEFT, tr(current.en, current.de));
-      text(left, 212, id(font_small), TextAlign::CENTER_LEFT,
-           tr("Humidity ", "Luftfeuchte ") + number(id(weather_humidity).state, 0) + " %     Wind " +
-               number(id(weather_wind).state, 0) + " km/h");
+      const std::string temperature_now = number(id(weather_temperature).state, 1) + "°", condition_now = tr(current.en, current.de);
+      text(left + 60, 112, id(icon_huge), TextAlign::CENTER, current.icon);
+      text(left + 132, 96, text_width(temperature_now, id(font_huge)) > 188 ? id(font_value) : id(font_huge),
+           TextAlign::CENTER_LEFT, temperature_now);
+      text(left + 134, 152, text_width(condition_now, id(font_title)) > 184 ? id(font_bold_small) : id(font_title),
+           TextAlign::CENTER_LEFT, condition_now);
+      auto field = [&](int x, const char *label, const std::string &value) {
+        text(x, 188, id(font_small), TextAlign::CENTER_LEFT, label);
+        text(x, 212, id(font_bold), TextAlign::CENTER_LEFT, value);
+      };
+      field(left, tr("Humidity", "Feuchte"), number(id(weather_humidity).state, 0) + " %");
+      field(116, "Wind", number(id(weather_wind).state, 0) + " km/h");
+      field(220, tr("Pressure", "Luftdruck"), number(id(weather_pressure).state, 0) + " hPa");
+      field(346, tr("UV index", "UV-Index"), number(id(weather_uv).state, 0));
       dotted_row(left, 436, 236);
 
       // ----- Moon: its current shape and phase -----
@@ -849,7 +866,7 @@ display:
       double angle = d + 6.289 * sin(moon) - 2.1 * sin(sun) + 1.274 * sin(d2 - moon) + 0.658 * sin(d2) +
                      0.214 * sin(2 * moon) + 0.11 * sin(d2 / 2);
       angle -= 360 * floor(angle / 360);
-      const int moon_x = 390, moon_y = 170, moon_radius = 20;
+      const int moon_x = 388, moon_y = 107, moon_radius = 23;
       it.filled_circle(moon_x, moon_y, moon_radius + 2, black);
       for (int y = -moon_radius; y <= moon_radius; y++) {  // lit from the right while waxing, as seen from the north
         const float half = sqrtf(moon_radius * moon_radius - y * y), edge = half * cosf(angle * M_PI / 180);
@@ -857,9 +874,11 @@ display:
         if (to > from) it.filled_rectangle(moon_x + from, moon_y + y, to - from + 1, 1, white);
       }
       // Full and new moon last about one day before and after the exact time
-      text(moon_x, 212, id(font_small), TextAlign::CENTER,
-           fabs(angle - 180) < 12            ? tr("full moon", "Vollmond")
-           : angle < 12 || angle > 360 - 12 ? tr("new moon", "Neumond")
+      it.rectangle(338, 56, 100, 108, black);
+      text(moon_x, 69, id(font_tiny), TextAlign::CENTER, tr("Moon", "Mond"));
+      text(moon_x, 148, id(font_tiny), TextAlign::CENTER,
+           fabs(angle - 180) < 12            ? tr("full", "voll")
+           : angle < 12 || angle > 360 - 12 ? tr("new", "neu")
            : angle < 180                    ? tr("waxing", "zunehmend")
                                             : tr("waning", "abnehmend"));
 
@@ -998,7 +1017,7 @@ display:
       }
 
 font:                        # 1 bit per pixel, the panel has no grey
-  - { file: "gfonts://Inter@700", id: font_huge, size: 92, glyphs: "0123456789.,-°" }
+  - { file: "gfonts://Inter@700", id: font_huge, size: 66, glyphs: "0123456789.,-°" }
   - { file: "gfonts://Inter@700", id: font_value, size: 58, glyphs: "0123456789.,-°" }
   - { file: "gfonts://Inter@700", id: font_row, size: 32, glyphs: "0123456789.,-°" }
   - { file: "gfonts://Inter@700", id: font_notice, size: 76, glyphs: " ABaeklmprtuy" }
@@ -1008,9 +1027,10 @@ font:                        # 1 bit per pixel, the panel has no grey
   - { file: "gfonts://Inter@700", id: font_bold_small, size: 18, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@500", id: font_text, size: 23, glyphsets: [GF_Latin_Core] }
   - { file: "gfonts://Inter@500", id: font_small, size: 18, glyphsets: [GF_Latin_Core] }
+  - { file: "gfonts://Inter@500", id: font_tiny, size: 16, glyphsets: [GF_Latin_Core] }
   - file: &icons { type: web, url: "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/v7.4.47/fonts/materialdesignicons-webfont.ttf" }
     id: icon_huge
-    size: 140
+    size: 122
     glyphs: &weather_icons
       - "\U000F0026"  # alert
       - "\U000F0590"  # weather-cloudy
