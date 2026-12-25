@@ -234,7 +234,12 @@ USB is connected, set `power_supply` to `usb` or `battery` yourself.
 ### Updates and versions
 
 With `ref: main`, each installation loads the current state of this repository, at most once a day. If you would rather decide
-yourself when to update, set `ref` to a version, for example `v1.0`. That is also the way back if an update causes trouble.
+yourself when to update, set `ref` to the full ID of a [commit](https://github.com/NoxNoctium/reterminal-e1001-ha-dashboard/commits/main).
+That is also the way back if an update causes trouble. This is version 1, the last state before the firmware was rebuilt:
+
+```yaml
+    ref: e5ebfb7341926d42a3bc8e68ed01d039fe588bcc
+```
 
 ### Encryption
 

@@ -54,9 +54,8 @@ GitHub runs both tests after every push and builds the firmware for the device.
 
 ## Releases
 
-Users who set `ref: main` get every change with their next installation. A version tag such as `v2.0` lets them choose the
-moment. Before a new version:
+Users who set `ref: main` get every change with their next installation, so `main` must always work: push only what has passed
+all tests. Once a state has proven itself on a real device, a tag such as `v2.0` lets users stay on it.
 
-1. All tests pass, and the firmware runs on a real device.
-2. Raise ESPHome's version in `tests/screens.py`, in the workflow and, if a new feature needs it, `min_version` in `dashboard.yaml`.
-3. Create the tag on `main`.
+For a new ESPHome version, change the number in `tests/screens.py` and in the workflow. Raise `min_version` in `dashboard.yaml`
+only if a new feature needs it.
