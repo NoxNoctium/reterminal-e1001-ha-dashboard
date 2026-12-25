@@ -46,6 +46,7 @@ If Home Assistant cannot be reached, the last picture stays on the screen. Its h
 |---|---|
 | Left, right | go through the pages: dashboard, next 24 hours, ten-day forecast, history of each room |
 | Green | refresh and back to the dashboard |
+| Green, held for three seconds | on battery: stay awake for 30 minutes, for logs and updates over Wi-Fi. Again: stop |
 
 One minute after the last button, the screen returns to the dashboard. On battery, the device then goes to sleep.
 
@@ -192,6 +193,20 @@ USB is connected, set `power_supply` to `usb` or `battery` yourself.
 
 ESPHome checks this repository for updates once a day when you install. To stay on a fixed version, set `ref` to a commit.
 
+### Encryption
+
+Without further settings, the connection to Home Assistant and updates are not encrypted. To change that:
+
+1. In ESPHome Device Builder, open the device's *api* section and choose *Enable encryption*, or add a key yourself. Install.
+2. Home Assistant usually takes over the key from ESPHome Device Builder. If it asks for the key, copy it from the YAML.
+3. From now on, updates are encrypted too. To refuse any other update, add this and install once more:
+
+```yaml
+ota:
+  - platform: esphome
+    encryption:
+```
+
 ## Hardware
 
 | Part of the reTerminal E1001 | Used for |
@@ -213,7 +228,8 @@ ESPHome checks this repository for updates once a day when you install. To stay 
 - **Empty battery:** at 5 % the screen shows a large notice instead of the dashboard. The limit is not lower because the voltage
   can collapse when Wi-Fi starts, before the notice is drawn. The dashboard returns with USB power or above 15 %.
 - **Plugging in USB** does not wake the device. It notices USB power at the next refresh or when you press a button.
-- **Updates over Wi-Fi** need a device that is awake: plug in USB, then press the green button.
+- **Logs and updates over Wi-Fi** need a device that is awake. Plug in USB and press the green button, or hold the green button
+  for three seconds. The header then says how long the device stays awake.
 
 ## License
 

@@ -22,6 +22,7 @@ esphome:
     - priority: -100
       then:
         - lambda: if (deep_sleep::get_wakeup_cause() == deep_sleep::WAKEUP_CAUSE_GPIO) id(last_input) = millis();
+        - script.execute: watch_long_press
         - script.execute: refresh
 
 esp32:
@@ -91,6 +92,8 @@ globals:
     type: int
   - id: page                 # 0: dashboard, 1: next 24 hours, 2: ten-day forecast, 3 and up: history of a room
     type: int
+  - id: awake_until          # millis() at which staying awake ends, 0: off
+    type: uint32_t
   - id: last_input           # millis() of the last button, 0 after one minute without input
     type: uint32_t
 
@@ -153,6 +156,7 @@ binary_sensor:
           id(last_input) = millis();
           id(page) = 0;
       - script.execute: refresh
+      - script.execute: watch_long_press
   - platform: gpio
     id: button_left
     pin: { number: GPIO5, mode: INPUT_PULLUP, inverted: true, allow_other_uses: true }
@@ -220,6 +224,10 @@ interval:
               id(draw).execute();
             }
           }
+          if (id(awake_until) != 0 && (int32_t) (millis() - id(awake_until)) >= 0) {
+            id(awake_until) = 0;
+            id(draw).execute();
+          }
           // USB plugged in or unplugged
           const bool before = id(on_mains);
           id(read_power).execute();
@@ -240,6 +248,19 @@ deep_sleep:
           - lambda: id(page) = 1;
 
 script:
+  # Green button held for three seconds, also while waking up: stay awake for logs and updates over Wi-Fi, or stop that
+  - id: watch_long_press
+    mode: restart
+    then:
+      - wait_until:
+          condition:
+            lambda: return !id(button_green).state;
+          timeout: 3s
+      - lambda: |-
+          if (!id(button_green).state) return;
+          id(awake_until) = id(awake_until) == 0 ? (millis() + 30 * 60000) | 1 : 0;
+          if (!id(refresh).is_running()) id(draw).execute();  // otherwise the refresh draws soon
+
   - id: read_power
     then:
       - lambda: |-
@@ -356,6 +377,7 @@ script:
             - lambda: |-
                 id(page) = 0;
                 id(last_input) = 0;
+                id(awake_until) = 0;
             - if:
                 condition:
                   lambda: return !id(battery_empty);
@@ -510,14 +532,14 @@ script:
             lambda: return !id(on_mains);
           then:
             - wait_until:
-                lambda: return id(last_input) == 0 && !id(refresh).is_running();
+                lambda: return id(last_input) == 0 && id(awake_until) == 0 && !id(refresh).is_running();
             - delay: 1s
             - wait_until:
                 lambda: return !id(draw).is_running() && !id(epaper_display).is_updating();
             - script.execute: read_power
             - if:
                 condition:
-                  lambda: return !id(on_mains) && id(last_input) == 0;
+                  lambda: return !id(on_mains) && id(last_input) == 0 && id(awake_until) == 0;
                 then:
                   - deep_sleep.enter: deep_sleep_control
 
@@ -614,8 +636,12 @@ display:
         const float battery = id(battery_level).state;
         text(right, 22, id(font_small), TextAlign::CENTER_RIGHT, number(battery, 0) + " %");
         text(right - 52, 22, id(icon_small), TextAlign::CENTER_RIGHT, battery < 15 ? "\U000F0083" : "\U000F0079");
-        text(right - 86, 22, id(font_small), TextAlign::CENTER_RIGHT,
-             update_time + tr(", every ${refresh_battery}", ", alle ${refresh_battery}"));
+        std::string mode = tr(", every ${refresh_battery}", ", alle ${refresh_battery}");
+        if (id(awake_until) != 0) {
+          const auto end = ESPTime::from_epoch_local(now.timestamp + (int32_t) (id(awake_until) - millis()) / 1000);
+          mode = str_sprintf(tr(", awake until %02d:%02d", ", wach bis %02d:%02d"), end.hour, end.minute);
+        }
+        text(right - 86, 22, id(font_small), TextAlign::CENTER_RIGHT, update_time + mode);
       }
       it.filled_rectangle(left, 44, right - left, 2, black);
 
